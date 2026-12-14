@@ -5,4 +5,11 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   base: './',
+  esbuild: {
+    drop: ['console', 'debugger'],
+  },
+  build: {
+    sourcemap: false,
+    minify: 'esbuild',
+  },
 })

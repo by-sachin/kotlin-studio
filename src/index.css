@@ -41,6 +41,25 @@
     outline: 1.5px solid currentColor;
     outline-offset: 3px;
   }
+
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  select,
+  [data-selectable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  img,
+  svg {
+    -webkit-user-drag: none;
+    user-select: none;
+  }
 }
 
 /* Subtle architectural noise / grain texture kept ultra-minimal */

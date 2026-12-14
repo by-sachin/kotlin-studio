@@ -44,6 +44,8 @@ export function Contact({ preselectedProjectType }: ContactProps) {
   const [submission, setSubmission] = useState<SubmissionState>({ status: 'idle' })
   const [copiedEmail, setCopiedEmail] = useState(false)
   const [copiedBrief, setCopiedBrief] = useState(false)
+  const [honeypot, setHoneypot] = useState('')
+  const [lastSubmitAt, setLastSubmitAt] = useState(0)
 
   useEffect(() => {
     if (preselectedProjectType) {
@@ -102,6 +104,20 @@ export function Contact({ preselectedProjectType }: ContactProps) {
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
 
+    // Silently ignore automated bot submissions filling the hidden trap field
+    if (honeypot.trim().length > 0) {
+      return
+    }
+
+    const now = Date.now()
+    if (SITE_CONFIG.contactEndpoint && now - lastSubmitAt < 10000) {
+      setSubmission({
+        status: 'error',
+        message: 'Please wait a few seconds before sending another inquiry.',
+      })
+      return
+    }
+
     const validationErrors = validate(values)
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors)
@@ -128,6 +144,7 @@ export function Contact({ preselectedProjectType }: ContactProps) {
     }
 
     setSubmission({ status: 'submitting' })
+    setLastSubmitAt(Date.now())
     const controller = new AbortController()
     const timeoutId = window.setTimeout(() => controller.abort(), 12000)
 
@@ -233,6 +250,7 @@ export function Contact({ preselectedProjectType }: ContactProps) {
                   <div className="mt-2 flex flex-wrap items-center gap-3">
                     <a
                       href={`mailto:${SITE_CONFIG.email}`}
+                      data-selectable="true"
                       className="text-lg font-medium tracking-[-0.01em] text-[#09090B] underline decoration-[#09090B]/25 underline-offset-4 transition-colors hover:decoration-[#09090B]"
                     >
                       {SITE_CONFIG.email}
@@ -305,6 +323,20 @@ export function Contact({ preselectedProjectType }: ContactProps) {
                 noValidate
                 className="border border-[#09090B]/14 bg-[#FAF9F6] p-6 sm:p-10"
               >
+                {/* Invisible anti-bot honeypot field */}
+                <div aria-hidden="true" className="sr-only">
+                  <label htmlFor="contact-company-website">Leave blank</label>
+                  <input
+                    id="contact-company-website"
+                    name="website"
+                    type="text"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    value={honeypot}
+                    onChange={(e) => setHoneypot(e.target.value)}
+                  />
+                </div>
+
                 <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
                   {/* Full Name */}
                   <div>
@@ -319,6 +351,7 @@ export function Contact({ preselectedProjectType }: ContactProps) {
                       name="fullName"
                       type="text"
                       required
+                      maxLength={120}
                       autoComplete="name"
                       value={values.fullName}
                       onChange={(e) => handleFieldChange('fullName', e.target.value)}
@@ -353,6 +386,7 @@ export function Contact({ preselectedProjectType }: ContactProps) {
                       name="email"
                       type="email"
                       required
+                      maxLength={160}
                       autoComplete="email"
                       value={values.email}
                       onChange={(e) => handleFieldChange('email', e.target.value)}
@@ -455,6 +489,7 @@ export function Contact({ preselectedProjectType }: ContactProps) {
                     id="contact-description"
                     name="description"
                     required
+                    maxLength={4000}
                     rows={5}
                     value={values.description}
                     onChange={(e) =>

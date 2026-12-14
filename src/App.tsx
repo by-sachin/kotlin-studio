@@ -62,6 +62,41 @@ export function App() {
     return () => observer.disconnect()
   }, [])
 
+  useEffect(() => {
+    if (!import.meta.env.PROD) return
+
+    const isEditable = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false
+      const tag = target.tagName
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+    }
+
+    const onContextMenu = (e: MouseEvent) => {
+      if (!isEditable(e.target)) {
+        e.preventDefault()
+      }
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase()
+      const mod = e.ctrlKey || e.metaKey
+      if (
+        e.key === 'F12' ||
+        (mod && e.shiftKey && (key === 'i' || key === 'j' || key === 'c')) ||
+        (mod && (key === 'u' || key === 's'))
+      ) {
+        e.preventDefault()
+      }
+    }
+
+    document.addEventListener('contextmenu', onContextMenu)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('contextmenu', onContextMenu)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [])
+
   const handleInquireWithType = useCallback(
     (typeName: string) => {
       setPreselectedProjectType(typeName)
