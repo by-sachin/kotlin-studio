@@ -33,8 +33,7 @@ export const SITE_CONFIG = {
   heroHeadline: 'We build what comes next.',
   heroSupporting:
     'From ambitious ideas to meaningful digital experiences. We design and develop technology that moves businesses forward.',
-  // Replace with your live domain email when ready
-  email: 'hello@kotlinstudio.dev',
+  email: 'studiokotlin@build.com',
   // Replace with your active studio social URLs
   socials: {
     instagram: {

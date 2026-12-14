@@ -245,7 +245,7 @@ export function Contact({ preselectedProjectType }: ContactProps) {
               <div className="mt-14 space-y-8 border-t border-[#09090B]/12 pt-8">
                 <div>
                   <span className="font-mono text-[11px] tracking-[0.16em] text-[#71717A] uppercase">
-                    Direct Email (Placeholder)
+                    Direct Email
                   </span>
                   <div className="mt-2 flex flex-wrap items-center gap-3">
                     <a
