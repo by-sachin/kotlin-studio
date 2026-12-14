@@ -1,6 +1,7 @@
 import { ArrowUp, ArrowUpRight } from 'lucide-react'
 import { NAV_LINKS, SITE_CONFIG } from '../data/site'
 import { useReducedMotion } from '../hooks/useReducedMotion'
+import { BrandMark } from './BrandMark'
 
 interface FooterProps {
   onNavigate: (sectionId: string) => void
@@ -21,16 +22,20 @@ export function Footer({ onNavigate }: FooterProps) {
       <div className="mx-auto max-w-[1360px] px-6 md:px-10">
         <div className="grid grid-cols-1 gap-12 border-b border-white/10 pb-16 md:grid-cols-12">
           <div className="md:col-span-6">
-            <div className="text-sm font-medium tracking-[0.22em] uppercase">
-              {SITE_CONFIG.brand}
+            <div className="flex items-center gap-3">
+              <BrandMark className="h-7 w-6 shrink-0" />
+              <span className="text-sm font-medium tracking-[0.22em] uppercase">
+                {SITE_CONFIG.brand}
+              </span>
             </div>
-            <p className="mt-4 max-w-sm text-2xl font-normal tracking-[-0.03em] text-[#F5F4F0]/90">
+            <p className="mt-5 max-w-sm text-2xl font-normal tracking-[-0.03em] text-[#F5F4F0]/90">
               {SITE_CONFIG.tagline}
             </p>
             <p className="mt-4 max-w-md text-sm leading-relaxed text-[#8C8C94]">
-              An independent technology and digital innovation studio crafting
-              digital products, software systems, AI workflows, and enduring
-              experiences.
+              An independent technology and digital innovation studio founded by{' '}
+              <span className="text-[#F5F4F0]">{SITE_CONFIG.founder}</span>,
+              crafting digital products, software systems, AI workflows, and
+              enduring experiences.
             </p>
           </div>
 

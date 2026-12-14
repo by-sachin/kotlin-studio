@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, Menu, X } from 'lucide-react'
 import { NAV_LINKS, SITE_CONFIG } from '../data/site'
+import { BrandMark } from './BrandMark'
 
 interface NavbarProps {
   activeSection: string
@@ -62,9 +63,7 @@ export function Navbar({ activeSection, onNavigate }: NavbarProps) {
             }}
             className="group flex items-center gap-3 text-xs font-medium tracking-[0.22em] text-[#F5F4F0] uppercase"
           >
-            <span className="inline-flex h-6 w-6 items-center justify-center border border-white/20 bg-[#111114] font-mono text-[11px] tracking-normal transition-colors duration-200 group-hover:border-[#F5F4F0] group-hover:bg-[#F5F4F0] group-hover:text-[#09090B]">
-              K
-            </span>
+            <BrandMark className="h-6 w-5 shrink-0 transition-transform duration-200 group-hover:scale-[1.04]" />
             <span>{SITE_CONFIG.brand}</span>
           </a>
 

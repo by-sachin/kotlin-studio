@@ -1,4 +1,4 @@
-import { ABOUT_PILLARS } from '../data/site'
+import { ABOUT_PILLARS, SITE_CONFIG } from '../data/site'
 import { Reveal } from './Reveal'
 
 export function About() {
@@ -10,10 +10,22 @@ export function About() {
       <div className="mx-auto max-w-[1360px] px-6 md:px-10">
         <Reveal>
           <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-10">
-            <div className="lg:col-span-4">
+            <div className="flex flex-col justify-between gap-6 lg:col-span-4">
               <span className="font-mono text-[11px] tracking-[0.2em] text-[#52525B] uppercase">
                 01 — About Studio
               </span>
+
+              <div className="border-t border-[#09090B]/12 pt-5 lg:max-w-[240px]">
+                <span className="block font-mono text-[10px] tracking-[0.18em] text-[#71717A] uppercase">
+                  Founder
+                </span>
+                <p className="mt-1.5 text-base font-medium tracking-[-0.015em] text-[#09090B]">
+                  {SITE_CONFIG.founder}
+                </p>
+                <p className="mt-0.5 text-xs text-[#52525B]">
+                  {SITE_CONFIG.founderTitle}
+                </p>
+              </div>
             </div>
 
             <div className="lg:col-span-8">
@@ -23,8 +35,9 @@ export function About() {
 
               <div className="mt-8 grid grid-cols-1 gap-6 text-base leading-relaxed text-[#3F3F46] md:grid-cols-2 md:text-lg">
                 <p>
-                  KOTLIN STUDIO is an independent digital studio focused on
-                  transforming ideas into meaningful digital products.
+                  KOTLIN STUDIO is an independent digital studio founded by{' '}
+                  {SITE_CONFIG.founder}, focused on transforming ideas into
+                  meaningful digital products.
                 </p>
                 <p>
                   We combine design, engineering and emerging technologies to

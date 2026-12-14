@@ -27,6 +27,8 @@ export interface ApproachStep {
 export const SITE_CONFIG = {
   brand: 'KOTLIN STUDIO',
   tagline: 'Ideas into Digital Experiences.',
+  founder: 'Sachin Sharma',
+  founderTitle: 'Founder & Principal Technologist',
   heroLabel: 'INDEPENDENT DIGITAL STUDIO',
   heroHeadline: 'We build what comes next.',
   heroSupporting:
