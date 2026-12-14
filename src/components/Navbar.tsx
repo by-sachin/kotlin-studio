@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, Menu, X } from 'lucide-react'
 import { NAV_LINKS, SITE_CONFIG } from '../data/site'
-import { BrandMark } from './BrandMark'
+import { BrandLogo } from './BrandLogo'
 
 interface NavbarProps {
   activeSection: string
@@ -50,21 +50,21 @@ export function Navbar({ activeSection, onNavigate }: NavbarProps) {
       <header
         className={`fixed top-0 right-0 left-0 z-40 transition-colors duration-300 ${
           scrolled
-            ? 'border-b border-white/10 bg-[#09090B]/88 backdrop-blur-md'
+            ? 'border-b border-white/10 bg-[#09090B]/90 backdrop-blur-md'
             : 'border-b border-transparent bg-transparent'
         }`}
       >
-        <div className="mx-auto flex h-18 max-w-[1360px] items-center justify-between px-6 md:px-10">
+        <div className="mx-auto flex h-20 max-w-[1360px] items-center justify-between px-6 md:px-10">
           <a
             href="#home"
             onClick={(e) => {
               e.preventDefault()
               handleLinkClick('home')
             }}
-            className="group flex items-center gap-3 text-xs font-medium tracking-[0.22em] text-[#F5F4F0] uppercase"
+            aria-label={SITE_CONFIG.brand}
+            className="group flex items-center transition-opacity duration-200 hover:opacity-85"
           >
-            <BrandMark className="h-6 w-5 shrink-0 transition-transform duration-200 group-hover:scale-[1.04]" />
-            <span>{SITE_CONFIG.brand}</span>
+            <BrandLogo className="h-9 w-auto sm:h-10" label={SITE_CONFIG.brand} />
           </a>
 
           <nav aria-label="Primary navigation" className="hidden items-center gap-8 md:flex">
@@ -140,27 +140,33 @@ export function Navbar({ activeSection, onNavigate }: NavbarProps) {
             : 'pointer-events-none opacity-0'
         }`}
       >
-        <nav aria-label="Mobile links">
-          <ul className="divide-y divide-white/10 border-t border-b border-white/10">
-            {NAV_LINKS.map((link, idx) => (
-              <li key={link.id}>
-                <a
-                  href={link.href}
-                  onClick={(e) => {
-                    e.preventDefault()
-                    handleLinkClick(link.id)
-                  }}
-                  className="flex items-baseline justify-between py-5 text-2xl font-light tracking-[-0.02em] text-[#F5F4F0] transition-opacity hover:opacity-75"
-                >
-                  <span>{link.label}</span>
-                  <span className="font-mono text-xs text-[#8C8C94]">
-                    0{idx + 1}
-                  </span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
+        <div>
+          <div className="mb-8">
+            <BrandLogo className="h-11 w-auto" label={SITE_CONFIG.brand} />
+          </div>
+
+          <nav aria-label="Mobile links">
+            <ul className="divide-y divide-white/10 border-t border-b border-white/10">
+              {NAV_LINKS.map((link, idx) => (
+                <li key={link.id}>
+                  <a
+                    href={link.href}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      handleLinkClick(link.id)
+                    }}
+                    className="flex items-baseline justify-between py-5 text-2xl font-light tracking-[-0.02em] text-[#F5F4F0] transition-opacity hover:opacity-75"
+                  >
+                    <span>{link.label}</span>
+                    <span className="font-mono text-xs text-[#8C8C94]">
+                      0{idx + 1}
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </div>
 
         <div className="space-y-6">
           <a
