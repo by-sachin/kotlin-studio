@@ -157,7 +157,8 @@ export const PROJECTS: Project[] = [
     category: 'Web Experience',
     shortDescription:
       'Fully functional, responsive online shopping platform with product search and filtering, shopping cart, authentication, order tracking, and an admin dashboard.',
-    coverAlt: 'Minimal monochrome signal geometry visualization for E-Commerce Website',
+    coverImage: './images/ecommerce-website.jpg',
+    coverAlt: 'Monochrome 3D shopping cart with package on a dark motion-blurred backdrop for E-Commerce Website',
     artwork: 'signal',
     statusLabel: 'Built · Web Platform',
     isPlaceholder: false,
