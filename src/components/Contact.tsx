@@ -227,7 +227,7 @@ export function Contact({ preselectedProjectType }: ContactProps) {
             <Reveal>
               <div>
                 <span className="font-mono text-[11px] tracking-[0.2em] text-[#52525B] uppercase">
-                  05 — Start a Conversation
+                  06 — Start a Conversation
                 </span>
 
                 <h2 className="mt-6 text-4xl font-normal tracking-[-0.035em] leading-[1.04] sm:text-5xl">

@@ -3,6 +3,7 @@ import { About } from './components/About'
 import { Approach } from './components/Approach'
 import { Contact } from './components/Contact'
 import { CustomCursor } from './components/CustomCursor'
+import { Database } from './components/Database'
 import { Footer } from './components/Footer'
 import { Hero } from './components/Hero'
 import { Navbar } from './components/Navbar'
@@ -126,6 +127,7 @@ export function App() {
         <Services onSelectService={handleInquireWithType} />
         <Work onSelectProject={setSelectedProject} />
         <Approach />
+        <Database />
         <Contact preselectedProjectType={preselectedProjectType} />
       </main>
 

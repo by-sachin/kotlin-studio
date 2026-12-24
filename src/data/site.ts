@@ -58,6 +58,7 @@ export const NAV_LINKS: NavLink[] = [
   { label: 'About', href: '#about', id: 'about' },
   { label: 'Services', href: '#services', id: 'services' },
   { label: 'Work', href: '#work', id: 'work' },
+  { label: 'Database', href: '#database', id: 'database' },
   { label: 'Contact', href: '#contact', id: 'contact' },
 ]
 
