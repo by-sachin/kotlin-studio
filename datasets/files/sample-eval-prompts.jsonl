@@ -1,0 +1,4 @@
+{"id":"eval-001","domain":"android","prompt":"Summarize lifecycle-safe Flow collection in Compose.","expected_format":"markdown"}
+{"id":"eval-002","domain":"data","prompt":"Normalize mixed ISO date strings to UTC.","expected_format":"json"}
+{"id":"eval-003","domain":"ui","prompt":"Audit contrast ratio for obsidian and alabaster tokens.","expected_format":"checklist"}
+{"id":"eval-004","domain":"automation","prompt":"Draft retry policy with exponential backoff.","expected_format":"kotlin"}
