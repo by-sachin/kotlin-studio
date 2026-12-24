@@ -155,6 +155,19 @@ export async function verifyOwnerToken(rawToken: string): Promise<OwnerSession> 
     )
   }
 
+  const scopesHeader = userRes.headers.get('x-oauth-scopes')
+  if (scopesHeader !== null) {
+    const scopes = scopesHeader
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+    if (!scopes.includes('repo') && !scopes.includes('public_repo')) {
+      throw new Error(
+        'This classic GitHub token is missing the "repo" (or "public_repo") scope required to upload datasets.',
+      )
+    }
+  }
+
   const repoRes = await fetch(
     `${API_BASE}/repos/${GITHUB_DATASET_CONFIG.owner}/${GITHUB_DATASET_CONFIG.repo}`,
     { headers: authHeaders(token) },
@@ -305,15 +318,20 @@ async function updateManifestWithRetry(
 }
 
 async function readGitHubError(res: Response): Promise<string> {
+  let detail = `GitHub request failed (${res.status}).`
   try {
     const body = (await res.json()) as { message?: string }
     if (body.message) {
-      return `GitHub error (${res.status}): ${body.message}`
+      detail = `GitHub error (${res.status}): ${body.message}`
     }
   } catch {
     // Ignore non-JSON error
   }
-  return `GitHub request failed (${res.status}).`
+
+  if (res.status === 403) {
+    return `${detail} Make sure your GitHub token has "Contents: Read and write" permission on ${GITHUB_DATASET_CONFIG.owner}/${GITHUB_DATASET_CONFIG.repo} (or "repo" / "public_repo" scope for a classic token), then update it via Upload (Password) → Update token / password.`
+  }
+  return detail
 }
 
 async function getFileSha(token: string, repoPath: string): Promise<string | null> {

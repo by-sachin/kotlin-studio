@@ -351,7 +351,7 @@ export function Database() {
                     className="inline-flex cursor-pointer items-center gap-2 border border-white/25 px-4 py-3 font-mono text-[11px] tracking-[0.1em] text-[#F5F4F0] uppercase transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
                   >
                     <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Owner Access</span>
+                    <span>Upload (Password)</span>
                   </button>
                 )}
               </div>
