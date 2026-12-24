@@ -127,22 +127,25 @@ export const PROJECTS: Project[] = [
     year: '2026',
     details: {
       overview:
-        'AI-powered automation tool designed to read, analyze, and extract structured information from hundreds or thousands of bulk-uploaded images and documents—including National ID cards, registration forms, survey photographs, borehole information boards, and handwritten records.',
+        'AI-powered automation platform designed to eliminate manual data entry by converting hundreds or thousands of unstructured images and documents—such as National ID cards, registration forms, survey photographs, borehole information boards, and handwritten notes—into organized, searchable, downloadable digital data.',
       architecture:
-        'Combines OCR (Optical Character Recognition) and AI-based image understanding with custom field selection so users can extract only target columns (such as Full Name, Date of Birth, National ID Number, Gender, Address, Document Number, and Contact Number). Includes validation to flag missing values, unclear text, and duplicate records prior to export.',
+        'Combines OCR (Optical Character Recognition) and AI-based image understanding with automated bulk processing and custom field selection (for example, uploading 500 National ID images and extracting only Full Name, Date of Birth, and National ID Number). Maintains image-to-data mapping for verification, validates missing fields, unclear text, duplicate records, and unreadable images with human review/correction, and protects sensitive records via secure storage, access controls, and auto-deletion options.',
       outcomes: [
-        'Bulk upload handling hundreds or thousands of images and documents at once',
-        'Automatic and custom field extraction across multiple formats, layouts, and languages',
-        'Structured column generation with TXT, Excel (XLSX), CSV, and JSON downloads',
-        'AI understanding for IDs, forms, survey photos, borehole boards, and handwritten notes',
-        'Data validation identifying missing information, unclear text, and duplicate records',
+        'Bulk upload & automated processing for hundreds or thousands of images without manual review of each file',
+        'Automatic & custom field extraction across multiple formats, layouts, and languages (Name, DOB, ID, Gender, Address, Contact, and more)',
+        'Structured column output downloadable as TXT, Excel (XLSX), CSV, or JSON files',
+        'AI image understanding for ID cards, forms, survey photographs, borehole boards, and handwritten documents',
+        'Data validation flagging missing info, unclear text, duplicate records, and unreadable images with editable review',
+        'Image-to-data mapping linking every extracted row back to its source image for verification',
+        'Privacy and security controls including secure storage, access restrictions, and automatic deletion options',
       ],
     },
     stack: [
       'OCR',
       'AI Document Processing',
-      'Bulk Upload',
+      'Bulk Processing',
       'Data Validation',
+      'Privacy & Access Control',
       'XLSX / CSV / JSON / TXT',
     ],
   },
