@@ -144,12 +144,14 @@ export function ProjectModal({
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-5 py-3 text-sm font-medium text-[#09090B] transition-colors hover:bg-transparent hover:text-[#F5F4F0]"
               >
-                <span>Visit Live Website</span>
+                <span>{project.liveUrlLabel ?? 'Visit Live Website'}</span>
                 <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
               </a>
             ) : (
               <span className="border border-white/12 px-4 py-2.5 font-mono text-xs text-[#8C8C94]">
-                Live link not assigned (editable placeholder)
+                {project.isPlaceholder
+                  ? 'Live link not assigned (editable placeholder)'
+                  : 'Private internal release'}
               </span>
             )}
 

@@ -36,6 +36,11 @@ export interface Project {
    * Leave undefined or empty when the entry is a placeholder.
    */
   liveUrl?: string
+  /**
+   * Optional custom label for the `liveUrl` action button inside ProjectModal.
+   * Defaults to 'Visit Live Website'.
+   */
+  liveUrlLabel?: string
   stack: string[]
 }
 
@@ -73,29 +78,33 @@ export const PROJECTS: Project[] = [
     stack: ['Next.js', 'React', 'TypeScript', 'Tailwind CSS', 'PostGIS', 'GIS'],
   },
   {
-    id: 'concept-01',
+    id: 'oyugreen-gps-camera',
     index: '02',
-    name: 'Project Slot 02 — Intelligent Workflow Engine',
-    category: 'AI & Automation',
+    name: 'OYU Green GPS Camera',
+    category: 'Digital Product',
     shortDescription:
-      'Editable placeholder showcasing an autonomous operations & decision-routing interface.',
-    coverAlt: 'Minimal monochrome geometric lattice visualization for Project Slot 02',
+      'Private, offline-first, ad-free GPS camera app built for OYU Green with a mandatory ±100m accuracy threshold for photo and video documentation.',
+    coverAlt: 'Minimal monochrome geometric prism visualization for OYU Green GPS Camera',
     artwork: 'prism',
-    statusLabel: 'Studio Placeholder · Editable',
-    isPlaceholder: true,
+    statusLabel: 'Live · Private Release',
+    isPlaceholder: false,
     year: '2026',
+    liveUrl:
+      'https://drive.google.com/file/d/1ziB3Xfr9MAdcOYre48NQub3sNOG-sfhB/view?usp=drive_link',
+    liveUrlLabel: 'Open Protected Package',
     details: {
       overview:
-        'Placeholder blueprint demonstrating how KOTLIN STUDIO presents applied AI and automation systems—combining human-in-the-loop clarity with deterministic execution.',
+        'Private, organization-specific GPS camera application independently developed by Sachin Sharma for OYU Green (December 2026). Built to replace ad-heavy, internet-dependent third-party GPS camera tools with a focused, lightweight, and reliable capture workflow for internal records.',
       architecture:
-        'Replace this entry in src/data/projects.ts with your project’s real architecture notes, domain context, and measurable engineering outcomes.',
+        'Purpose-built around essential offline documentation—removing promotional interruptions, excess modules, and unnecessary storage overhead while enforcing GPS accuracy validation prior to capture. Planned future enhancements (not yet implemented) include configurable accuracy thresholds, standardized overlays and branding, structured file naming and export, and iterative usability refinements.',
       outcomes: [
-        'Structured multi-step orchestration interface',
-        'Real-time latency & trace observability layout',
-        'Strict monochrome high-contrast design system',
+        'Offline GPS-tagged photo and video capture without internet dependency',
+        'Mandatory ±100m GPS accuracy restriction preventing low-precision captures',
+        'Advertisement-free, lightweight, and fast performance for daily field use',
+        'Private, customizable internal application built exclusively for OYU Green',
       ],
     },
-    stack: ['TypeScript', 'React', 'Python', 'AI Pipelines', 'Event Automation'],
+    stack: ['Android', 'Offline-First', 'GPS / Location', 'Photo & Video', 'Custom App'],
   },
   {
     id: 'concept-02',
