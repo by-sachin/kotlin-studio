@@ -46,14 +46,40 @@ export interface Project {
  */
 export const PROJECTS: Project[] = [
   {
-    id: 'concept-01',
+    id: 'oyugreen-gis',
     index: '01',
-    name: 'Project Slot 01 — Intelligent Workflow Engine',
+    name: 'OyuGreen GIS — Household Counting & Spatial Analytics',
+    category: 'Software & Systems',
+    shortDescription:
+      'Enterprise GIS platform for PostGIS-powered borehole household counting, spatial analytics, and reporting.',
+    coverAlt: 'Monochrome geometric lattice representing spatial analytics for OyuGreen GIS',
+    artwork: 'lattice',
+    statusLabel: 'Live · Published',
+    isPlaceholder: false,
+    year: '2026',
+    liveUrl: 'https://oyu-green-analysis.tail0b499e.ts.net/home',
+    details: {
+      overview:
+        'Enterprise GIS web platform built for PostGIS-powered borehole household counting, spatial analytics, and operational reporting.',
+      architecture:
+        'Delivered as a modern Next.js application with theme support, availability monitoring, and a responsive AppShell layout backed by spatial data workflows.',
+      outcomes: [
+        'PostGIS-powered borehole household counting workflows',
+        'Spatial analytics and structured reporting interface',
+        'Live availability monitoring and adaptive light/dark UI',
+      ],
+    },
+    stack: ['Next.js', 'React', 'TypeScript', 'Tailwind CSS', 'PostGIS', 'GIS'],
+  },
+  {
+    id: 'concept-01',
+    index: '02',
+    name: 'Project Slot 02 — Intelligent Workflow Engine',
     category: 'AI & Automation',
     shortDescription:
       'Editable placeholder showcasing an autonomous operations & decision-routing interface.',
-    coverAlt: 'Minimal monochrome geometric lattice visualization for Project Slot 01',
-    artwork: 'lattice',
+    coverAlt: 'Minimal monochrome geometric lattice visualization for Project Slot 02',
+    artwork: 'prism',
     statusLabel: 'Studio Placeholder · Editable',
     isPlaceholder: true,
     year: '2026',
@@ -72,12 +98,12 @@ export const PROJECTS: Project[] = [
   },
   {
     id: 'concept-02',
-    index: '02',
-    name: 'Project Slot 02 — Cross-Platform Product Suite',
+    index: '03',
+    name: 'Project Slot 03 — Cross-Platform Product Suite',
     category: 'Digital Product',
     shortDescription:
       'Editable placeholder representing a unified mobile, desktop, and web product architecture.',
-    coverAlt: 'Minimal horizon line and grid structure for Project Slot 02',
+    coverAlt: 'Minimal horizon line and grid structure for Project Slot 03',
     artwork: 'horizon',
     statusLabel: 'Studio Placeholder · Editable',
     isPlaceholder: true,
@@ -97,13 +123,13 @@ export const PROJECTS: Project[] = [
   },
   {
     id: 'concept-03',
-    index: '03',
-    name: 'Project Slot 03 — Editorial Flagship Platform',
+    index: '04',
+    name: 'Project Slot 04 — Editorial Flagship Platform',
     category: 'Web Experience',
     shortDescription:
       'Editable placeholder for a high-performance interactive web platform and brand system.',
-    coverAlt: 'Architectural prism geometry graphic for Project Slot 03',
-    artwork: 'prism',
+    coverAlt: 'Architectural prism geometry graphic for Project Slot 04',
+    artwork: 'signal',
     statusLabel: 'Studio Placeholder · Editable',
     isPlaceholder: true,
     year: '2026',
@@ -119,30 +145,5 @@ export const PROJECTS: Project[] = [
       ],
     },
     stack: ['React', 'TypeScript', 'Tailwind CSS', 'WebGL / Canvas', 'Edge CDN'],
-  },
-  {
-    id: 'concept-04',
-    index: '04',
-    name: 'Project Slot 04 — Custom Telemetry & Control Core',
-    category: 'Software & Systems',
-    shortDescription:
-      'Editable placeholder for bespoke internal software, analytics, and operational tooling.',
-    coverAlt: 'Precision signal wave matrix graphic for Project Slot 04',
-    artwork: 'signal',
-    statusLabel: 'Studio Placeholder · Editable',
-    isPlaceholder: true,
-    year: '2026',
-    details: {
-      overview:
-        'Placeholder slot tailored for custom enterprise software, spatial data tooling, or real-time telemetry interfaces engineered from the ground up.',
-      architecture:
-        'Easily extendable: duplicate any object inside PROJECTS in src/data/projects.ts to add new case studies.',
-      outcomes: [
-        'Keyboard-first operator workflows',
-        'Deterministic data modeling and validation',
-        'Clean API boundary and extensible plugin surface',
-      ],
-    },
-    stack: ['TypeScript', 'Node.js', 'PostgreSQL', 'Docker', 'REST / WebSockets'],
   },
 ]
