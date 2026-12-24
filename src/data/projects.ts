@@ -84,7 +84,8 @@ export const PROJECTS: Project[] = [
     category: 'Digital Product',
     shortDescription:
       'Private, offline-first, ad-free GPS camera app built for OYU Green with a mandatory ±100m accuracy threshold for photo and video documentation.',
-    coverAlt: 'Minimal monochrome geometric prism visualization for OYU Green GPS Camera',
+    coverImage: './images/oyugreen-gps-camera.jpg',
+    coverAlt: 'Dark monochrome street map with geo-tagged site markers and location photo callouts for OYU Green GPS Camera',
     artwork: 'prism',
     statusLabel: 'Live · Private Release',
     isPlaceholder: false,
