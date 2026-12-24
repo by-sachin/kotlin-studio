@@ -41,6 +41,10 @@ export interface Project {
    * Defaults to 'Visit Live Website'.
    */
   liveUrlLabel?: string
+  /**
+   * Optional message displayed inside ProjectModal when `liveUrl` is omitted.
+   */
+  noLinkLabel?: string
   stack: string[]
 }
 
@@ -108,29 +112,39 @@ export const PROJECTS: Project[] = [
     stack: ['Android', 'Offline-First', 'GPS / Location', 'Photo & Video', 'Custom App'],
   },
   {
-    id: 'concept-02',
+    id: 'ai-document-extraction',
     index: '03',
-    name: 'Project Slot 03 — Cross-Platform Product Suite',
-    category: 'Digital Product',
+    name: 'AI Document & Image Data Extraction Automation Tool',
+    category: 'AI & Automation',
     shortDescription:
-      'Editable placeholder representing a unified mobile, desktop, and web product architecture.',
-    coverAlt: 'Minimal horizon line and grid structure for Project Slot 03',
+      'AI- and OCR-powered bulk automation tool that reads ID cards, forms, survey photos, and borehole boards and exports structured TXT, Excel, CSV, or JSON datasets.',
+    coverAlt:
+      'Minimal monochrome horizon line and grid structure for AI Document & Image Data Extraction Automation Tool',
     artwork: 'horizon',
-    statusLabel: 'Studio Placeholder · Editable',
-    isPlaceholder: true,
+    statusLabel: 'Planned · Concept Spec',
+    isPlaceholder: false,
+    noLinkLabel: 'Planned release — link pending',
     year: '2026',
     details: {
       overview:
-        'Placeholder entry designed for flagship application engagements—highlighting shared domain logic, crisp native interactions, and fast local-first synchronization.',
+        'AI-powered automation tool designed to read, analyze, and extract structured information from hundreds or thousands of bulk-uploaded images and documents—including National ID cards, registration forms, survey photographs, borehole information boards, and handwritten records.',
       architecture:
-        'Update this case study block in src/data/projects.ts with real screenshots via coverImage and a liveUrl once released.',
+        'Combines OCR (Optical Character Recognition) and AI-based image understanding with custom field selection so users can extract only target columns (such as Full Name, Date of Birth, National ID Number, Gender, Address, Document Number, and Contact Number). Includes validation to flag missing values, unclear text, and duplicate records prior to export.',
       outcomes: [
-        'Unified design tokens across web and native surfaces',
-        'Zero-jank state transitions and offline resilience',
-        'Modular component architecture ready for scale',
+        'Bulk upload handling hundreds or thousands of images and documents at once',
+        'Automatic and custom field extraction across multiple formats, layouts, and languages',
+        'Structured column generation with TXT, Excel (XLSX), CSV, and JSON downloads',
+        'AI understanding for IDs, forms, survey photos, borehole boards, and handwritten notes',
+        'Data validation identifying missing information, unclear text, and duplicate records',
       ],
     },
-    stack: ['Kotlin', 'Jetpack Compose', 'React', 'TypeScript', 'GraphQL'],
+    stack: [
+      'OCR',
+      'AI Document Processing',
+      'Bulk Upload',
+      'Data Validation',
+      'XLSX / CSV / JSON / TXT',
+    ],
   },
   {
     id: 'concept-03',

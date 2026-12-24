@@ -149,9 +149,10 @@ export function ProjectModal({
               </a>
             ) : (
               <span className="border border-white/12 px-4 py-2.5 font-mono text-xs text-[#8C8C94]">
-                {project.isPlaceholder
-                  ? 'Live link not assigned (editable placeholder)'
-                  : 'Private internal release'}
+                {project.noLinkLabel ??
+                  (project.isPlaceholder
+                    ? 'Live link not assigned (editable placeholder)'
+                    : 'Private internal release')}
               </span>
             )}
 
