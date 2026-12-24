@@ -118,8 +118,9 @@ export const PROJECTS: Project[] = [
     category: 'AI & Automation',
     shortDescription:
       'AI- and OCR-powered bulk automation tool that reads ID cards, forms, survey photos, and borehole boards and exports structured TXT, Excel, CSV, or JSON datasets.',
+    coverImage: './images/ai-document-extraction.jpg',
     coverAlt:
-      'Minimal monochrome horizon line and grid structure for AI Document & Image Data Extraction Automation Tool',
+      'Dark dot-grid pipeline diagram showing multiple input streams converging into Automation for AI Document & Image Data Extraction Automation Tool',
     artwork: 'horizon',
     statusLabel: 'Planned · Concept Spec',
     isPlaceholder: false,
