@@ -38,6 +38,7 @@ import {
 import { formatBytes, sanitizeFileName } from '../lib/datasetParser'
 import { DatasetDetailModal } from './DatasetDetailModal'
 import { DatasetUploadModal } from './DatasetUploadModal'
+import { DownloadPasswordModal } from './DownloadPasswordModal'
 import { OwnerAuthModal } from './OwnerAuthModal'
 import { Reveal } from './Reveal'
 
@@ -54,6 +55,7 @@ export function Database() {
 
   const [pendingFiles, setPendingFiles] = useState<File[]>([])
   const [selectedDataset, setSelectedDataset] = useState<DatasetRecord | null>(null)
+  const [downloadTarget, setDownloadTarget] = useState<DatasetRecord | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
@@ -160,7 +162,11 @@ export function Database() {
     showToast(`Deleted "${dataset.name}".`)
   }
 
-  const handleDownload = async (dataset: DatasetRecord) => {
+  const requestDownload = (dataset: DatasetRecord) => {
+    setDownloadTarget(dataset)
+  }
+
+  const executeDownload = async (dataset: DatasetRecord) => {
     const blob = await getDatasetBlob(dataset)
     if (!blob) {
       showToast('File unavailable.')
@@ -633,7 +639,7 @@ export function Database() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => void handleDownload(ds)}
+                                  onClick={() => requestDownload(ds)}
                                   aria-label={`Download ${ds.fileName}`}
                                   className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/12 text-[#D4D4D8] transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
                                 >
@@ -737,7 +743,7 @@ export function Database() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleDownload(ds)}
+                              onClick={() => requestDownload(ds)}
                               aria-label={`Download ${ds.fileName}`}
                               className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/15 text-[#D4D4D8] transition-colors hover:border-[#F5F4F0]"
                             >
@@ -783,9 +789,15 @@ export function Database() {
         dataset={selectedDataset}
         unlocked={unlocked}
         onClose={() => setSelectedDataset(null)}
-        onDownload={(ds) => void handleDownload(ds)}
+        onDownload={requestDownload}
         onDelete={(ds) => void handleDelete(ds)}
         onUpdated={handleUpdated}
+      />
+
+      <DownloadPasswordModal
+        dataset={downloadTarget}
+        onClose={() => setDownloadTarget(null)}
+        onAuthorized={(ds) => void executeDownload(ds)}
       />
     </section>
   )

@@ -92,6 +92,21 @@ export async function setUploadPassword(password: string): Promise<void> {
   }
 }
 
+const DOWNLOAD_PASSWORD_HASH =
+  'b57b0c1b33a66b9929922b7cbc53f5f6831cd09f1a8ea14809da77bb6dc9c951'
+
+export async function verifyDownloadPassword(password: string): Promise<boolean> {
+  const data = new TextEncoder().encode(`kotlin-studio-download::${password}`)
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    const digest = await window.crypto.subtle.digest('SHA-256', data)
+    const hex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
+    return hex === DOWNLOAD_PASSWORD_HASH
+  }
+  return false
+}
+
 export async function verifyUploadPassword(password: string): Promise<boolean> {
   try {
     const saved = window.localStorage.getItem(PASSWORD_HASH_KEY)
