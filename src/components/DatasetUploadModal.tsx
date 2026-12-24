@@ -4,7 +4,7 @@ import {
   CheckCircle2,
   CloudUpload,
   FileSpreadsheet,
-  GitBranch,
+  HardDrive,
   Loader2,
   X,
 } from 'lucide-react'
@@ -12,14 +12,13 @@ import {
   DATASET_CATEGORIES,
   DATASET_LICENSE_OPTIONS,
   FORMAT_LABELS,
-  GITHUB_DATASET_CONFIG,
   type DatasetCategory,
   type DatasetRecord,
 } from '../data/database'
 import {
   createDatasetId,
-  uploadDatasetToGitHub,
-} from '../lib/githubDatasetStore'
+  saveLocalDataset,
+} from '../lib/localDatasetStore'
 import {
   formatBytes,
   inspectDatasetFile,
@@ -30,19 +29,16 @@ interface QueuedFile {
   id: string
   file: File
   inspection: ParsedDatasetInspection
-  tooLarge: boolean
 }
 
 interface DatasetUploadModalProps {
   files: File[]
-  ownerToken: string
   onClose: () => void
-  onUploaded: (manifestDatasets: DatasetRecord[], uploadedCount: number) => void
+  onUploaded: (records: DatasetRecord[]) => void
 }
 
 export function DatasetUploadModal({
   files,
-  ownerToken,
   onClose,
   onUploaded,
 }: DatasetUploadModalProps) {
@@ -83,7 +79,6 @@ export function DatasetUploadModal({
             id: `${file.name}-${file.size}-${file.lastModified}-${Math.random().toString(36).slice(2, 6)}`,
             file,
             inspection,
-            tooLarge: file.size > GITHUB_DATASET_CONFIG.maxUploadBytes,
           })
         }
         if (cancelled) return
@@ -96,7 +91,7 @@ export function DatasetUploadModal({
         }
       } catch {
         if (!cancelled) {
-          setError('Could not inspect one or more selected files. Please try again.')
+          setError('Could not inspect one or more selected files.')
         }
       } finally {
         if (!cancelled) setInspecting(false)
@@ -116,9 +111,7 @@ export function DatasetUploadModal({
     document.body.style.overflow = 'hidden'
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) {
-        onClose()
-      }
+      if (e.key === 'Escape' && !submitting) onClose()
     }
     window.addEventListener('keydown', onKeyDown)
 
@@ -144,19 +137,11 @@ export function DatasetUploadModal({
   }
 
   const totalSizeBytes = queue.reduce((sum, item) => sum + item.file.size, 0)
-  const hasOversizedFile = queue.some((item) => item.tooLarge)
   const singleItem = queue.length === 1 ? queue[0] : null
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     if (queue.length === 0 || inspecting || submitting) return
-
-    if (hasOversizedFile) {
-      setError(
-        'Remove files larger than 25 MB before uploading directly via GitHub Pages storage.',
-      )
-      return
-    }
 
     if (!isBatch && singleItem && name.trim().length < 2) {
       setError('Please enter a dataset name (at least 2 characters).')
@@ -172,16 +157,15 @@ export function DatasetUploadModal({
       .filter(Boolean)
       .slice(0, 12)
 
-    let latestManifest: DatasetRecord[] = []
-    let uploadedCount = 0
+    const saved: DatasetRecord[] = []
 
     try {
       for (let i = 0; i < queue.length; i++) {
         const { file, inspection } = queue[i]
         setProgressText(
           queue.length > 1
-            ? `Publishing ${i + 1} of ${queue.length}: ${file.name}…`
-            : `Publishing ${file.name} to GitHub…`,
+            ? `Saving ${i + 1} of ${queue.length}: ${file.name}…`
+            : `Saving ${file.name}…`,
         )
 
         const baseTags = Array.from(
@@ -192,12 +176,12 @@ export function DatasetUploadModal({
           ),
         ).slice(0, 12)
 
-        const draft: DatasetRecord = {
+        const record: DatasetRecord = {
           id: createDatasetId(),
           name: queue.length === 1 ? name.trim() : inspection.suggestedName,
           description:
             description.trim() ||
-            `Published ${FORMAT_LABELS[inspection.format]} dataset (${file.name}).`,
+            `Uploaded ${FORMAT_LABELS[inspection.format]} dataset (${file.name}).`,
           category: queue.length === 1 ? category : inspection.category,
           format: inspection.format,
           fileName: file.name,
@@ -213,26 +197,20 @@ export function DatasetUploadModal({
           version: version.trim() || '1.0.0',
           license,
           uploadedAt: new Date().toISOString(),
-          storage: 'github',
+          storage: 'indexeddb',
           isSample: false,
         }
 
-        const result = await uploadDatasetToGitHub(ownerToken, draft, file)
-        latestManifest = result.manifestDatasets
-        uploadedCount++
+        const stored = await saveLocalDataset(record, file)
+        saved.push(stored)
       }
 
-      onUploaded(latestManifest, uploadedCount)
+      onUploaded(saved)
       onClose()
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to publish dataset to GitHub.',
+        err instanceof Error ? err.message : 'Failed to save dataset.',
       )
-      if (uploadedCount > 0 && latestManifest.length > 0) {
-        onUploaded(latestManifest, uploadedCount)
-      }
     } finally {
       setSubmitting(false)
       setProgressText('')
@@ -253,11 +231,10 @@ export function DatasetUploadModal({
         className="relative max-h-[90vh] w-full max-w-3xl overflow-y-auto border border-white/15 bg-[#09090B] text-[#F5F4F0]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top bar */}
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-white/12 bg-[#09090B]/95 px-6 py-4 backdrop-blur-md">
           <div className="flex items-center gap-2.5 font-mono text-[11px] tracking-[0.16em] text-[#8C8C94] uppercase">
             <CloudUpload className="h-3.5 w-3.5 text-[#F5F4F0]" aria-hidden="true" />
-            <span>Owner Upload</span>
+            <span>Direct Upload</span>
             <span>/</span>
             <span className="text-[#F5F4F0]">
               {queue.length || files.length}{' '}
@@ -270,7 +247,7 @@ export function DatasetUploadModal({
             disabled={submitting}
             onClick={onClose}
             aria-label="Close upload dialog"
-            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-white/15 text-[#F5F4F0] transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B] disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-white/15 text-[#F5F4F0] transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B] disabled:opacity-40"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -281,25 +258,20 @@ export function DatasetUploadModal({
             id="dataset-upload-title"
             className="text-2xl font-normal tracking-[-0.03em] text-[#F5F4F0] sm:text-3xl"
           >
-            {queue.length > 1 ? 'Publish batch datasets' : 'Publish dataset'}
+            {queue.length > 1 ? 'Upload batch datasets' : 'Upload dataset'}
           </h3>
           <p className="mt-2 text-sm text-[#8C8C94]">
-            Commits the dataset file and updates{' '}
-            <code className="font-mono text-xs text-[#D4D4D8]">
-              {GITHUB_DATASET_CONFIG.manifestPath}
-            </code>{' '}
-            on <code className="font-mono text-xs text-[#D4D4D8]">{GITHUB_DATASET_CONFIG.branch}</code>{' '}
-            so everyone can browse and download it in read-only mode.
+            Format, columns, and row counts are detected automatically before
+            saving.
           </p>
 
           {inspecting ? (
             <div className="mt-8 flex items-center gap-3 border border-white/12 bg-[#111114] px-5 py-6 text-sm text-[#D4D4D8]">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              <span>Inspecting file structure and inferring schema…</span>
+              <span>Inspecting file structure…</span>
             </div>
           ) : (
             <>
-              {/* Queue / file summary */}
               <div className="mt-6 border border-white/12 bg-[#111114]">
                 <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5 font-mono text-[10px] tracking-[0.16em] text-[#8C8C94] uppercase">
                   <span>Selected Files ({queue.length})</span>
@@ -326,11 +298,6 @@ export function DatasetUploadModal({
                           <span className="border border-white/15 px-1.5 py-0.5 font-mono text-[10px] tracking-[0.08em] text-[#D4D4D8] uppercase">
                             {FORMAT_LABELS[item.inspection.format]}
                           </span>
-                          {item.tooLarge && (
-                            <span className="border border-red-400/50 bg-red-950/50 px-1.5 py-0.5 font-mono text-[10px] text-red-200 uppercase">
-                              &gt; 25 MB limit
-                            </span>
-                          )}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[#8C8C94]">
                           <span>{formatBytes(item.file.size)}</span>
@@ -352,7 +319,7 @@ export function DatasetUploadModal({
                           type="button"
                           onClick={() => removeFromQueue(item.id)}
                           aria-label={`Remove ${item.file.name}`}
-                          className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center border border-white/10 text-[#8C8C94] transition-colors hover:border-white/35 hover:text-[#F5F4F0]"
+                          className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center border border-white/10 text-[#8C8C94] hover:border-white/35 hover:text-[#F5F4F0]"
                         >
                           <X className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -362,7 +329,6 @@ export function DatasetUploadModal({
                 </ul>
               </div>
 
-              {/* Auto-detected schema preview */}
               {singleItem?.inspection.columns &&
                 singleItem.inspection.columns.length > 0 && (
                   <div className="mt-4 border border-white/10 bg-[#0D0D10] p-4">
@@ -395,7 +361,6 @@ export function DatasetUploadModal({
                   </div>
                 )}
 
-              {/* Metadata inputs */}
               <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2">
                 {singleItem && (
                   <div className="sm:col-span-2">
@@ -412,8 +377,8 @@ export function DatasetUploadModal({
                       maxLength={140}
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      placeholder="e.g. Android Telemetry Q4"
-                      className="mt-2 w-full border border-white/15 bg-[#111114] px-4 py-3 text-sm text-[#F5F4F0] placeholder:text-[#52525B] transition-colors focus:border-[#F5F4F0] focus:outline-none"
+                      placeholder="e.g. Training Dataset v1"
+                      className="mt-2 w-full border border-white/15 bg-[#111114] px-4 py-3 text-sm text-[#F5F4F0] placeholder:text-[#52525B] focus:border-[#F5F4F0] focus:outline-none"
                     />
                   </div>
                 )}
@@ -432,8 +397,8 @@ export function DatasetUploadModal({
                     maxLength={600}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Document source, preprocessing notes, or intended ML / analytics use."
-                    className="mt-2 w-full resize-y border border-white/15 bg-[#111114] px-4 py-3 text-sm text-[#F5F4F0] placeholder:text-[#52525B] transition-colors focus:border-[#F5F4F0] focus:outline-none"
+                    placeholder="Source, notes, or intended use."
+                    className="mt-2 w-full resize-y border border-white/15 bg-[#111114] px-4 py-3 text-sm text-[#F5F4F0] placeholder:text-[#52525B] focus:border-[#F5F4F0] focus:outline-none"
                   />
                 </div>
 
@@ -485,7 +450,7 @@ export function DatasetUploadModal({
                     htmlFor="dataset-license"
                     className="block font-mono text-[11px] tracking-[0.16em] text-[#8C8C94] uppercase"
                   >
-                    License / Visibility
+                    License
                   </label>
                   <select
                     id="dataset-license"
@@ -520,65 +485,50 @@ export function DatasetUploadModal({
                 </div>
               </div>
 
-              {/* Destination info */}
-              <div className="mt-6 flex items-start gap-3 border border-white/10 bg-[#111114] p-4 text-xs leading-relaxed text-[#A1A1AA]">
-                <GitBranch
-                  className="mt-0.5 h-4 w-4 shrink-0 text-[#F5F4F0]"
-                  aria-hidden="true"
-                />
-                <div>
-                  <span className="font-mono text-[11px] tracking-[0.1em] text-[#F5F4F0] uppercase">
-                    GitHub Repository Storage ({GITHUB_DATASET_CONFIG.owner}/{GITHUB_DATASET_CONFIG.repo})
-                  </span>
-                  <p className="mt-1 text-[#8C8C94]">
-                    Files are saved directly to{' '}
-                    <code className="font-mono text-[#D4D4D8]">
-                      {GITHUB_DATASET_CONFIG.branch}/{GITHUB_DATASET_CONFIG.filesDir}/
-                    </code>{' '}
-                    (max 25 MB per file via browser upload). Visitors can view and
-                    download them immediately once GitHub Pages refreshes (~30–60s).
-                  </p>
-                </div>
+              <div className="mt-6 flex items-center gap-2.5 border border-white/10 bg-[#111114] px-4 py-3 text-xs text-[#8C8C94]">
+                <HardDrive className="h-4 w-4 shrink-0 text-[#F5F4F0]" aria-hidden="true" />
+                <span>
+                  Saved directly in your browser&apos;s IndexedDB storage (instant, no size limit error).
+                </span>
               </div>
 
               {error && (
                 <div
                   role="alert"
-                  className="mt-5 flex items-start gap-2.5 border border-red-400/35 bg-red-950/35 px-4 py-3 text-xs leading-relaxed text-red-200"
+                  className="mt-5 flex items-start gap-2.5 border border-red-400/35 bg-red-950/35 px-4 py-3 text-xs text-red-200"
                 >
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>{error}</span>
                 </div>
               )}
 
-              {/* Actions */}
               <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-6">
                 <button
                   type="button"
                   disabled={submitting}
                   onClick={onClose}
-                  className="cursor-pointer border border-white/15 px-5 py-3 text-xs font-medium tracking-[0.06em] text-[#A1A1AA] uppercase transition-colors hover:border-white/40 hover:text-[#F5F4F0] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="cursor-pointer border border-white/15 px-5 py-3 text-xs font-medium tracking-[0.06em] text-[#A1A1AA] uppercase hover:border-white/40 hover:text-[#F5F4F0] disabled:opacity-40"
                 >
                   Cancel
                 </button>
 
                 <button
                   type="submit"
-                  disabled={submitting || queue.length === 0 || hasOversizedFile}
-                  className="inline-flex cursor-pointer items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-6 py-3 text-xs font-medium tracking-[0.08em] text-[#09090B] uppercase transition-colors hover:bg-transparent hover:text-[#F5F4F0] disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={submitting || queue.length === 0}
+                  className="inline-flex cursor-pointer items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-6 py-3 text-xs font-medium tracking-[0.08em] text-[#09090B] uppercase transition-colors hover:bg-transparent hover:text-[#F5F4F0] disabled:opacity-50"
                 >
                   {submitting ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      <span>{progressText || 'Publishing…'}</span>
+                      <span>{progressText || 'Saving…'}</span>
                     </>
                   ) : (
                     <>
                       <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>
                         {queue.length > 1
-                          ? `Publish ${queue.length} Datasets`
-                          : 'Publish to Database'}
+                          ? `Save ${queue.length} Datasets`
+                          : 'Save to Database'}
                       </span>
                     </>
                   )}

@@ -15,9 +15,8 @@ import {
   LayoutGrid,
   List,
   Lock,
-  LogOut,
+  LockOpen,
   Search,
-  ShieldCheck,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -25,21 +24,17 @@ import {
   ACCEPTED_DATASET_EXTENSIONS,
   DATASET_CATEGORIES,
   FORMAT_LABELS,
-  GITHUB_DATASET_CONFIG,
   type DatasetCategory,
   type DatasetRecord,
 } from '../data/database'
 import {
-  clearOwnerToken,
-  deleteDatasetFromGitHub,
+  deleteLocalDataset,
   exportManifestJson,
-  fetchDatasetBlobPublic,
-  fetchOwnerManifest,
-  fetchPublicManifest,
-  readStoredOwnerToken,
-  verifyOwnerToken,
-  type OwnerSession,
-} from '../lib/githubDatasetStore'
+  getDatasetBlob,
+  isSessionUnlocked,
+  loadAllDatasets,
+  lockUploadSession,
+} from '../lib/localDatasetStore'
 import { formatBytes, sanitizeFileName } from '../lib/datasetParser'
 import { DatasetDetailModal } from './DatasetDetailModal'
 import { DatasetUploadModal } from './DatasetUploadModal'
@@ -54,16 +49,13 @@ export function Database() {
 
   const [datasets, setDatasets] = useState<DatasetRecord[]>([])
   const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState<string | null>(null)
-
-  const [ownerSession, setOwnerSession] = useState<OwnerSession | null>(null)
+  const [unlocked, setUnlocked] = useState(false)
   const [authModalOpen, setAuthModalOpen] = useState(false)
 
   const [pendingFiles, setPendingFiles] = useState<File[]>([])
   const [selectedDataset, setSelectedDataset] = useState<DatasetRecord | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
-  const [busyId, setBusyId] = useState<string | null>(null)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<'All' | DatasetCategory>('All')
@@ -71,83 +63,51 @@ export function Database() {
   const [viewMode, setViewMode] = useState<ViewMode>('table')
   const [inlineDeleteId, setInlineDeleteId] = useState<string | null>(null)
 
-  const isOwner = Boolean(ownerSession)
-
   const showToast = useCallback((message: string) => {
     setToast(message)
     window.setTimeout(() => {
       setToast((prev) => (prev === message ? null : prev))
-    }, 3800)
+    }, 3200)
   }, [])
 
-  // Initial load: try restoring owner session silently, then load manifest
   useEffect(() => {
+    setUnlocked(isSessionUnlocked())
     let active = true
-
     const init = async () => {
-      const savedToken = readStoredOwnerToken()
-      let verifiedSession: OwnerSession | null = null
-
-      if (savedToken) {
-        try {
-          verifiedSession = await verifyOwnerToken(savedToken)
-          if (active) setOwnerSession(verifiedSession)
-        } catch {
-          clearOwnerToken()
-        }
-      }
-
-      try {
-        const records = verifiedSession
-          ? await fetchOwnerManifest(verifiedSession.token)
-          : await fetchPublicManifest()
-        if (!active) return
-        setDatasets(records)
-        setLoadError(null)
-      } catch (err) {
-        if (!active) return
-        setLoadError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to load published datasets.',
-        )
-      } finally {
-        if (active) setLoading(false)
-      }
+      const records = await loadAllDatasets()
+      if (!active) return
+      setDatasets(records)
+      setLoading(false)
     }
-
     void init()
     return () => {
       active = false
     }
   }, [])
 
-  const handleOwnerAuthenticated = async (session: OwnerSession) => {
-    setOwnerSession(session)
-    showToast(`Owner mode unlocked for ${session.login}.`)
-    try {
-      const fresh = await fetchOwnerManifest(session.token)
-      setDatasets(fresh)
-    } catch {
-      // Keep current manifest list if refresh fails momentarily
-    }
+  const handleUnlocked = () => {
+    setUnlocked(true)
+    showToast('Upload unlocked.')
   }
 
-  const handleLockOwnerMode = () => {
-    clearOwnerToken()
-    setOwnerSession(null)
+  const handleLock = () => {
+    lockUploadSession()
+    setUnlocked(false)
     setPendingFiles([])
     setInlineDeleteId(null)
-    showToast('Owner mode locked. Repository is now read-only.')
+    showToast('Upload locked.')
   }
 
   const openFilePicker = () => {
-    if (!isOwner) return
+    if (!unlocked) {
+      setAuthModalOpen(true)
+      return
+    }
     fileInputRef.current?.click()
   }
 
   const queueSelectedFiles = (list: FileList | null) => {
-    if (!isOwner || !list || list.length === 0) return
+    if (!unlocked || !list || list.length === 0) return
     setPendingFiles(Array.from(list))
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
@@ -155,14 +115,14 @@ export function Database() {
   }
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
-    if (!isOwner) return
+    if (!unlocked) return
     e.preventDefault()
     e.stopPropagation()
     if (!isDragging) setIsDragging(true)
   }
 
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
-    if (!isOwner) return
+    if (!unlocked) return
     e.preventDefault()
     e.stopPropagation()
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -171,56 +131,39 @@ export function Database() {
   }
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
-    if (!isOwner) return
+    if (!unlocked) return
     e.preventDefault()
     e.stopPropagation()
     setIsDragging(false)
     queueSelectedFiles(e.dataTransfer.files)
   }
 
-  const handleUploaded = (
-    manifestDatasets: DatasetRecord[],
-    uploadedCount: number,
-  ) => {
-    setDatasets(manifestDatasets)
+  const handleUploaded = (added: DatasetRecord[]) => {
+    setDatasets((prev) => [...added, ...prev])
     showToast(
-      uploadedCount === 1
-        ? 'Published 1 dataset to GitHub. Public site updates in ~30–60s.'
-        : `Published ${uploadedCount} datasets to GitHub. Public site updates in ~30–60s.`,
+      added.length === 1
+        ? `Saved "${added[0].name}".`
+        : `Saved ${added.length} datasets.`,
     )
   }
 
-  const handleUpdated = (
-    updated: DatasetRecord,
-    manifestDatasets: DatasetRecord[],
-  ) => {
-    setDatasets(manifestDatasets)
+  const handleUpdated = (updated: DatasetRecord) => {
+    setDatasets((prev) => prev.map((d) => (d.id === updated.id ? updated : d)))
     setSelectedDataset(updated)
   }
 
   const handleDelete = async (dataset: DatasetRecord) => {
-    if (!ownerSession) return
-    setBusyId(dataset.id)
-    try {
-      const next = await deleteDatasetFromGitHub(ownerSession.token, dataset)
-      setDatasets(next)
-      setInlineDeleteId(null)
-      showToast(`Removed "${dataset.name}" from repository.`)
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Failed to delete dataset.',
-      )
-    } finally {
-      setBusyId(null)
-    }
+    if (!unlocked || dataset.storage === 'github') return
+    await deleteLocalDataset(dataset.id)
+    setDatasets((prev) => prev.filter((d) => d.id !== dataset.id))
+    setInlineDeleteId(null)
+    showToast(`Deleted "${dataset.name}".`)
   }
 
   const handleDownload = async (dataset: DatasetRecord) => {
-    const blob = await fetchDatasetBlobPublic(dataset, ownerSession?.token)
+    const blob = await getDatasetBlob(dataset)
     if (!blob) {
-      showToast(
-        'File is still propagating on GitHub Pages. Please try again in a moment.',
-      )
+      showToast('File unavailable.')
       return
     }
     const url = URL.createObjectURL(blob)
@@ -244,7 +187,7 @@ export function Database() {
     anchor.click()
     anchor.remove()
     URL.revokeObjectURL(url)
-    showToast('Exported dataset manifest JSON.')
+    showToast('Exported manifest JSON.')
   }
 
   const filteredDatasets = useMemo(() => {
@@ -307,9 +250,8 @@ export function Database() {
                   Dataset repository.
                 </h2>
                 <p className="mt-4 max-w-xl text-sm leading-relaxed text-[#A1A1AA]">
-                  {isOwner
-                    ? `Owner write mode active for ${ownerSession?.login}. Uploads commit directly to ${GITHUB_DATASET_CONFIG.owner}/${GITHUB_DATASET_CONFIG.repo} (${GITHUB_DATASET_CONFIG.branch}).`
-                    : `Curated datasets published by KOTLIN STUDIO. Anyone can browse, preview, and download — uploads and edits are restricted exclusively to repository owner ${GITHUB_DATASET_CONFIG.owner}.`}
+                  Browse, preview, and download datasets. Uploads are protected
+                  by your password.
                 </p>
               </div>
 
@@ -318,13 +260,13 @@ export function Database() {
                   type="button"
                   onClick={handleExportManifest}
                   disabled={datasets.length === 0}
-                  className="inline-flex cursor-pointer items-center gap-2 border border-white/18 px-4 py-3 font-mono text-[11px] tracking-[0.1em] text-[#F5F4F0] uppercase transition-colors hover:border-[#F5F4F0] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex cursor-pointer items-center gap-2 border border-white/18 px-4 py-3 font-mono text-[11px] tracking-[0.1em] text-[#F5F4F0] uppercase transition-colors hover:border-[#F5F4F0] disabled:opacity-40"
                 >
                   <FileJson className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Manifest</span>
                 </button>
 
-                {isOwner ? (
+                {unlocked ? (
                   <>
                     <button
                       type="button"
@@ -336,11 +278,10 @@ export function Database() {
                     </button>
                     <button
                       type="button"
-                      onClick={handleLockOwnerMode}
-                      aria-label="Lock owner mode"
+                      onClick={handleLock}
                       className="inline-flex cursor-pointer items-center gap-2 border border-white/18 px-4 py-3 font-mono text-[11px] tracking-[0.1em] text-[#A1A1AA] uppercase transition-colors hover:border-white/45 hover:text-[#F5F4F0]"
                     >
-                      <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Lock</span>
                     </button>
                   </>
@@ -348,10 +289,10 @@ export function Database() {
                   <button
                     type="button"
                     onClick={() => setAuthModalOpen(true)}
-                    className="inline-flex cursor-pointer items-center gap-2 border border-white/25 px-4 py-3 font-mono text-[11px] tracking-[0.1em] text-[#F5F4F0] uppercase transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
+                    className="inline-flex cursor-pointer items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-5 py-3 font-mono text-[11px] font-medium tracking-[0.1em] text-[#09090B] uppercase transition-colors hover:bg-transparent hover:text-[#F5F4F0]"
                   >
                     <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Upload (Password)</span>
+                    <span>Upload</span>
                   </button>
                 )}
               </div>
@@ -364,7 +305,7 @@ export function Database() {
           <div className="grid grid-cols-2 border-t border-l border-white/12 lg:grid-cols-4">
             <div className="border-r border-b border-white/12 bg-[#09090B]/60 p-6">
               <span className="font-mono text-[10px] tracking-[0.18em] text-[#8C8C94] uppercase">
-                Published Datasets
+                Datasets
               </span>
               <p className="mt-2 font-mono text-2xl font-normal tracking-[-0.02em] text-[#F5F4F0]">
                 {datasets.length}
@@ -380,7 +321,7 @@ export function Database() {
             </div>
             <div className="border-r border-b border-white/12 bg-[#09090B]/60 p-6">
               <span className="font-mono text-[10px] tracking-[0.18em] text-[#8C8C94] uppercase">
-                Repository Size
+                Total Size
               </span>
               <p className="mt-2 font-mono text-2xl font-normal tracking-[-0.02em] text-[#F5F4F0]">
                 {formatBytes(metrics.totalBytes)}
@@ -392,32 +333,27 @@ export function Database() {
             </div>
             <div className="border-r border-b border-white/12 bg-[#09090B]/60 p-6">
               <span className="font-mono text-[10px] tracking-[0.18em] text-[#8C8C94] uppercase">
-                Access Control
+                Upload Status
               </span>
               <p className="mt-2 flex items-center gap-2 font-mono text-sm text-[#F5F4F0]">
-                {isOwner ? (
+                {unlocked ? (
                   <>
-                    <ShieldCheck className="h-4 w-4 text-[#F5F4F0]" aria-hidden="true" />
-                    <span>Owner Write</span>
+                    <LockOpen className="h-4 w-4 text-[#F5F4F0]" aria-hidden="true" />
+                    <span>Unlocked</span>
                   </>
                 ) : (
                   <>
                     <Lock className="h-3.5 w-3.5 text-[#8C8C94]" aria-hidden="true" />
-                    <span>Read-Only Public</span>
+                    <span>Locked</span>
                   </>
                 )}
               </p>
-              <span className="mt-1 block font-mono text-[10px] text-[#71717A]">
-                {isOwner
-                  ? `Verified: ${ownerSession?.login}`
-                  : `Uploads: ${GITHUB_DATASET_CONFIG.owner} only`}
-              </span>
             </div>
           </div>
         </Reveal>
 
-        {/* Direct Upload Dropzone — ONLY rendered when Owner Mode is verified */}
-        {isOwner && (
+        {/* Direct Upload Dropzone — shown when unlocked */}
+        {unlocked && (
           <div
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
@@ -455,32 +391,16 @@ export function Database() {
 
             <p className="mt-5 text-lg font-normal tracking-[-0.02em] text-[#F5F4F0]">
               {isDragging
-                ? 'Release to inspect & publish'
-                : 'Drop datasets here or click to upload'}
+                ? 'Release to upload'
+                : 'Drop datasets here or click to browse'}
             </p>
             <p className="mt-2 max-w-xl text-xs leading-relaxed text-[#8C8C94]">
-              Owner-only direct publish (up to 25 MB per file). Auto-parses
-              schemas and previews for CSV, TSV, JSON, JSONL, SQL, XML, and TXT;
-              stores full payloads for images, audio, Parquet, XLSX, PDF, and
-              archives.
+              Supports CSV, TSV, JSON, JSONL, SQL, XML, Parquet, XLSX, TXT,
+              images, audio, PDF, and ZIP files.
             </p>
-
-            <div className="mt-5 flex flex-wrap justify-center gap-1.5">
-              {['CSV', 'TSV', 'JSON', 'JSONL', 'SQL', 'XML', 'PARQUET', 'XLSX', 'TXT', 'IMAGE', 'AUDIO', 'ZIP'].map(
-                (fmt) => (
-                  <span
-                    key={fmt}
-                    className="border border-white/10 bg-[#111114] px-2 py-0.5 font-mono text-[10px] tracking-[0.08em] text-[#8C8C94]"
-                  >
-                    {fmt}
-                  </span>
-                ),
-              )}
-            </div>
           </div>
         )}
 
-        {/* Toast confirmation */}
         {toast && (
           <div
             role="status"
@@ -593,11 +513,7 @@ export function Database() {
         <div className="mt-8">
           {loading ? (
             <div className="border border-white/12 bg-[#09090B] p-12 text-center font-mono text-xs text-[#8C8C94]">
-              Loading published datasets…
-            </div>
-          ) : loadError ? (
-            <div className="border border-red-400/30 bg-[#09090B] p-10 text-center">
-              <p className="font-mono text-xs text-red-200">{loadError}</p>
+              Loading datasets…
             </div>
           ) : filteredDatasets.length === 0 ? (
             <div className="border border-white/12 bg-[#09090B] px-6 py-16 text-center">
@@ -606,38 +522,18 @@ export function Database() {
                 aria-hidden="true"
               />
               <h3 className="mt-4 text-lg font-normal text-[#F5F4F0]">
-                {datasets.length === 0
-                  ? 'No datasets published yet'
-                  : 'No datasets match the current filter'}
+                No datasets found
               </h3>
-              <p className="mx-auto mt-2 max-w-md text-sm text-[#8C8C94]">
-                {datasets.length === 0
-                  ? isOwner
-                    ? 'Drop or upload your first dataset above to publish it live for everyone.'
-                    : 'Published datasets will appear here once uploaded by the studio owner.'
-                  : 'Try clearing your search query or switching to the All category.'}
-              </p>
-              {datasets.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('')
-                    setCategoryFilter('All')
-                  }}
-                  className="mt-6 inline-flex cursor-pointer items-center gap-2 border border-white/25 px-5 py-2.5 font-mono text-[11px] tracking-[0.1em] text-[#F5F4F0] uppercase transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
-                >
-                  Reset Filters
-                </button>
-              )}
-              {datasets.length === 0 && isOwner && (
-                <button
-                  type="button"
-                  onClick={openFilePicker}
-                  className="mt-6 inline-flex cursor-pointer items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-5 py-2.5 font-mono text-[11px] tracking-[0.1em] text-[#09090B] uppercase transition-colors hover:bg-transparent hover:text-[#F5F4F0]"
-                >
-                  Upload First Dataset
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('')
+                  setCategoryFilter('All')
+                }}
+                className="mt-6 inline-flex cursor-pointer items-center gap-2 border border-white/25 px-5 py-2.5 font-mono text-[11px] tracking-[0.1em] text-[#F5F4F0] uppercase hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
+              >
+                Reset Filters
+              </button>
             </div>
           ) : viewMode === 'table' ? (
             <div className="overflow-x-auto border border-white/12 bg-[#09090B]">
@@ -649,250 +545,243 @@ export function Database() {
                     <th className="px-4 py-3.5">Category</th>
                     <th className="px-4 py-3.5">Rows / Fields</th>
                     <th className="px-4 py-3.5">Size</th>
-                    <th className="px-4 py-3.5">License</th>
                     <th className="px-4 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/8">
-                  {filteredDatasets.map((ds) => (
-                    <tr
-                      key={ds.id}
-                      className="group transition-colors hover:bg-white/[0.025]"
-                    >
-                      <td className="max-w-[320px] px-4 py-4">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedDataset(ds)}
-                          className="cursor-pointer text-left"
-                        >
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium text-[#F5F4F0] group-hover:underline group-hover:underline-offset-4">
-                              {ds.name}
-                            </span>
-                            {ds.isSample && (
-                              <span className="border border-white/15 px-1.5 py-0.5 font-mono text-[9px] tracking-[0.12em] text-[#A1A1AA] uppercase">
-                                Sample
-                              </span>
-                            )}
-                          </div>
-                          <div
-                            data-selectable="true"
-                            className="mt-1 truncate font-mono text-[11px] text-[#71717A]"
+                  {filteredDatasets.map((ds) => {
+                    const canDelete = unlocked && ds.storage !== 'github'
+                    return (
+                      <tr
+                        key={ds.id}
+                        className="group transition-colors hover:bg-white/[0.025]"
+                      >
+                        <td className="max-w-[320px] px-4 py-4">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDataset(ds)}
+                            className="cursor-pointer text-left"
                           >
-                            {ds.fileName} · v{ds.version}
-                          </div>
-                        </button>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-4">
-                        <span className="border border-white/15 bg-[#111114] px-2 py-1 font-mono text-[10px] tracking-[0.1em] text-[#E6E4DD] uppercase">
-                          {FORMAT_LABELS[ds.format]}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-4 text-xs text-[#A1A1AA]">
-                        {ds.category}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-4 font-mono text-xs text-[#D4D4D8]">
-                        {ds.rowCount !== undefined
-                          ? `${ds.rowCountEstimated ? '~' : ''}${ds.rowCount.toLocaleString()}`
-                          : '—'}
-                        {ds.columnCount !== undefined && (
-                          <span className="text-[#71717A]">
-                            {' '}
-                            × {ds.columnCount}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-medium text-[#F5F4F0] group-hover:underline group-hover:underline-offset-4">
+                                {ds.name}
+                              </span>
+                              {ds.isSample && (
+                                <span className="border border-white/15 px-1.5 py-0.5 font-mono text-[9px] tracking-[0.12em] text-[#A1A1AA] uppercase">
+                                  Sample
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              data-selectable="true"
+                              className="mt-1 truncate font-mono text-[11px] text-[#71717A]"
+                            >
+                              {ds.fileName} · v{ds.version}
+                            </div>
+                          </button>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-4">
+                          <span className="border border-white/15 bg-[#111114] px-2 py-1 font-mono text-[10px] tracking-[0.1em] text-[#E6E4DD] uppercase">
+                            {FORMAT_LABELS[ds.format]}
                           </span>
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-4 font-mono text-xs text-[#D4D4D8]">
-                        {formatBytes(ds.sizeBytes)}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-4 text-xs text-[#8C8C94]">
-                        {ds.license}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-4 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          {isOwner && inlineDeleteId === ds.id ? (
-                            <>
-                              <button
-                                type="button"
-                                disabled={busyId === ds.id}
-                                onClick={() => void handleDelete(ds)}
-                                className="cursor-pointer border border-red-400/60 bg-red-600/20 px-2.5 py-1.5 font-mono text-[10px] text-red-200 uppercase hover:bg-red-600 hover:text-white disabled:opacity-50"
-                              >
-                                {busyId === ds.id ? 'Removing…' : 'Confirm'}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busyId === ds.id}
-                                onClick={() => setInlineDeleteId(null)}
-                                className="cursor-pointer border border-white/15 px-2 py-1.5 font-mono text-[10px] text-[#A1A1AA] uppercase hover:text-[#F5F4F0]"
-                              >
-                                No
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedDataset(ds)}
-                                aria-label={`Inspect ${ds.name}`}
-                                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/12 text-[#D4D4D8] transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
-                              >
-                                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDownload(ds)}
-                                aria-label={`Download ${ds.fileName}`}
-                                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/12 text-[#D4D4D8] transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
-                              >
-                                <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
-                              {isOwner && (
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-4 text-xs text-[#A1A1AA]">
+                          {ds.category}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-4 font-mono text-xs text-[#D4D4D8]">
+                          {ds.rowCount !== undefined
+                            ? `${ds.rowCountEstimated ? '~' : ''}${ds.rowCount.toLocaleString()}`
+                            : '—'}
+                          {ds.columnCount !== undefined && (
+                            <span className="text-[#71717A]">
+                              {' '}
+                              × {ds.columnCount}
+                            </span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-4 font-mono text-xs text-[#D4D4D8]">
+                          {formatBytes(ds.sizeBytes)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-4 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {canDelete && inlineDeleteId === ds.id ? (
+                              <>
                                 <button
                                   type="button"
-                                  onClick={() => setInlineDeleteId(ds.id)}
-                                  aria-label={`Delete ${ds.name}`}
-                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/12 text-[#8C8C94] transition-colors hover:border-red-400/60 hover:text-red-300"
+                                  onClick={() => void handleDelete(ds)}
+                                  className="cursor-pointer border border-red-400/60 bg-red-600/20 px-2.5 py-1.5 font-mono text-[10px] text-red-200 uppercase hover:bg-red-600 hover:text-white"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Confirm
                                 </button>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                                <button
+                                  type="button"
+                                  onClick={() => setInlineDeleteId(null)}
+                                  className="cursor-pointer border border-white/15 px-2 py-1.5 font-mono text-[10px] text-[#A1A1AA] uppercase hover:text-[#F5F4F0]"
+                                >
+                                  No
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedDataset(ds)}
+                                  aria-label={`Inspect ${ds.name}`}
+                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/12 text-[#D4D4D8] transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
+                                >
+                                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDownload(ds)}
+                                  aria-label={`Download ${ds.fileName}`}
+                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/12 text-[#D4D4D8] transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
+                                >
+                                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                                {canDelete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setInlineDeleteId(ds.id)}
+                                    aria-label={`Delete ${ds.name}`}
+                                    className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/12 text-[#8C8C94] transition-colors hover:border-red-400/60 hover:text-red-300"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-              {filteredDatasets.map((ds) => (
-                <article
-                  key={ds.id}
-                  className="flex flex-col justify-between border border-white/12 bg-[#09090B] p-6 transition-colors hover:border-white/30"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="border border-white/15 bg-[#111114] px-2 py-0.5 font-mono text-[10px] tracking-[0.12em] text-[#E6E4DD] uppercase">
-                        {FORMAT_LABELS[ds.format]}
-                      </span>
-                      <span className="font-mono text-[10px] tracking-[0.12em] text-[#71717A] uppercase">
-                        {ds.isSample ? 'Sample' : `v${ds.version}`}
-                      </span>
-                    </div>
+              {filteredDatasets.map((ds) => {
+                const canDelete = unlocked && ds.storage !== 'github'
+                return (
+                  <article
+                    key={ds.id}
+                    className="flex flex-col justify-between border border-white/12 bg-[#09090B] p-6 transition-colors hover:border-white/30"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="border border-white/15 bg-[#111114] px-2 py-0.5 font-mono text-[10px] tracking-[0.12em] text-[#E6E4DD] uppercase">
+                          {FORMAT_LABELS[ds.format]}
+                        </span>
+                        <span className="font-mono text-[10px] tracking-[0.12em] text-[#71717A] uppercase">
+                          {ds.isSample ? 'Sample' : `v${ds.version}`}
+                        </span>
+                      </div>
 
-                    <h3 className="mt-4 text-lg font-medium tracking-[-0.02em] text-[#F5F4F0]">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedDataset(ds)}
-                        className="cursor-pointer text-left hover:underline hover:underline-offset-4"
+                      <h3 className="mt-4 text-lg font-medium tracking-[-0.02em] text-[#F5F4F0]">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDataset(ds)}
+                          className="cursor-pointer text-left hover:underline hover:underline-offset-4"
+                        >
+                          {ds.name}
+                        </button>
+                      </h3>
+                      <p
+                        data-selectable="true"
+                        className="mt-1 truncate font-mono text-[11px] text-[#71717A]"
                       >
-                        {ds.name}
-                      </button>
-                    </h3>
-                    <p
-                      data-selectable="true"
-                      className="mt-1 truncate font-mono text-[11px] text-[#71717A]"
-                    >
-                      {ds.fileName}
-                    </p>
-                    <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-[#A1A1AA]">
-                      {ds.description}
-                    </p>
-                  </div>
-
-                  <div className="mt-6">
-                    <div className="flex items-center justify-between border-t border-white/10 pt-3 font-mono text-[11px] text-[#8C8C94]">
-                      <span>{formatBytes(ds.sizeBytes)}</span>
-                      <span>
-                        {ds.rowCount !== undefined
-                          ? `${ds.rowCountEstimated ? '~' : ''}${ds.rowCount.toLocaleString()} rows`
-                          : ds.category}
-                      </span>
+                        {ds.fileName}
+                      </p>
+                      <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-[#A1A1AA]">
+                        {ds.description}
+                      </p>
                     </div>
 
-                    <div className="mt-4 flex items-center gap-2">
-                      {isOwner && inlineDeleteId === ds.id ? (
-                        <>
-                          <button
-                            type="button"
-                            disabled={busyId === ds.id}
-                            onClick={() => void handleDelete(ds)}
-                            className="flex-1 cursor-pointer border border-red-400/60 bg-red-600/20 py-2 font-mono text-[10px] tracking-[0.1em] text-red-200 uppercase hover:bg-red-600 hover:text-white disabled:opacity-50"
-                          >
-                            {busyId === ds.id ? 'Removing…' : 'Confirm Delete'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === ds.id}
-                            onClick={() => setInlineDeleteId(null)}
-                            className="cursor-pointer border border-white/15 px-3 py-2 font-mono text-[10px] text-[#A1A1AA] uppercase hover:text-[#F5F4F0]"
-                          >
-                            No
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedDataset(ds)}
-                            className="flex-1 cursor-pointer border border-white/18 py-2 font-mono text-[10px] tracking-[0.12em] text-[#F5F4F0] uppercase transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
-                          >
-                            Inspect
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDownload(ds)}
-                            aria-label={`Download ${ds.fileName}`}
-                            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/15 text-[#D4D4D8] transition-colors hover:border-[#F5F4F0]"
-                          >
-                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                          {isOwner && (
+                    <div className="mt-6">
+                      <div className="flex items-center justify-between border-t border-white/10 pt-3 font-mono text-[11px] text-[#8C8C94]">
+                        <span>{formatBytes(ds.sizeBytes)}</span>
+                        <span>
+                          {ds.rowCount !== undefined
+                            ? `${ds.rowCountEstimated ? '~' : ''}${ds.rowCount.toLocaleString()} rows`
+                            : ds.category}
+                        </span>
+                      </div>
+
+                      <div className="mt-4 flex items-center gap-2">
+                        {canDelete && inlineDeleteId === ds.id ? (
+                          <>
                             <button
                               type="button"
-                              onClick={() => setInlineDeleteId(ds.id)}
-                              aria-label={`Delete ${ds.name}`}
-                              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/15 text-[#8C8C94] transition-colors hover:border-red-400/60 hover:text-red-300"
+                              onClick={() => void handleDelete(ds)}
+                              className="flex-1 cursor-pointer border border-red-400/60 bg-red-600/20 py-2 font-mono text-[10px] tracking-[0.1em] text-red-200 uppercase hover:bg-red-600 hover:text-white"
                             >
-                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              Confirm Delete
                             </button>
-                          )}
-                        </>
-                      )}
+                            <button
+                              type="button"
+                              onClick={() => setInlineDeleteId(null)}
+                              className="cursor-pointer border border-white/15 px-3 py-2 font-mono text-[10px] text-[#A1A1AA] uppercase hover:text-[#F5F4F0]"
+                            >
+                              No
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedDataset(ds)}
+                              className="flex-1 cursor-pointer border border-white/18 py-2 font-mono text-[10px] tracking-[0.12em] text-[#F5F4F0] uppercase transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
+                            >
+                              Inspect
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDownload(ds)}
+                              aria-label={`Download ${ds.fileName}`}
+                              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/15 text-[#D4D4D8] transition-colors hover:border-[#F5F4F0]"
+                            >
+                              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => setInlineDeleteId(ds.id)}
+                                aria-label={`Delete ${ds.name}`}
+                                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/15 text-[#8C8C94] transition-colors hover:border-red-400/60 hover:text-red-300"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                )
+              })}
             </div>
           )}
         </div>
       </div>
 
-      {/* Owner Auth Modal */}
       <OwnerAuthModal
         open={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={(session) => void handleOwnerAuthenticated(session)}
+        onUnlocked={handleUnlocked}
       />
 
-      {/* Upload Modal (Owner-only) */}
-      {isOwner && ownerSession && (
+      {unlocked && (
         <DatasetUploadModal
           files={pendingFiles}
-          ownerToken={ownerSession.token}
           onClose={() => setPendingFiles([])}
           onUploaded={handleUploaded}
         />
       )}
 
-      {/* Detail Inspector Modal */}
       <DatasetDetailModal
         dataset={selectedDataset}
-        isOwner={isOwner}
-        ownerToken={ownerSession?.token}
+        unlocked={unlocked}
         onClose={() => setSelectedDataset(null)}
         onDownload={(ds) => void handleDownload(ds)}
         onDelete={(ds) => void handleDelete(ds)}

@@ -1,11 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import {
-  AlertCircle,
   Check,
   Code2,
   Copy,
   Download,
-  ExternalLink,
   FileText,
   Save,
   Table2,
@@ -20,27 +18,25 @@ import {
   type DatasetRecord,
 } from '../data/database'
 import {
-  fetchDatasetBlobPublic,
-  updateDatasetMetadataInGitHub,
-} from '../lib/githubDatasetStore'
+  getDatasetBlob,
+  updateLocalDatasetMetadata,
+} from '../lib/localDatasetStore'
 import { formatBytes } from '../lib/datasetParser'
 
 type ModalTab = 'preview' | 'metadata' | 'manifest'
 
 interface DatasetDetailModalProps {
   dataset: DatasetRecord | null
-  isOwner: boolean
-  ownerToken?: string
+  unlocked: boolean
   onClose: () => void
   onDownload: (dataset: DatasetRecord) => void
   onDelete: (dataset: DatasetRecord) => void
-  onUpdated: (dataset: DatasetRecord, manifestDatasets: DatasetRecord[]) => void
+  onUpdated: (dataset: DatasetRecord) => void
 }
 
 export function DatasetDetailModal({
   dataset,
-  isOwner,
-  ownerToken,
+  unlocked,
   onClose,
   onDownload,
   onDelete,
@@ -58,7 +54,6 @@ export function DatasetDetailModal({
   const [editLicense, setEditLicense] = useState('')
   const [editTags, setEditTags] = useState('')
   const [saveNotice, setSaveNotice] = useState<string | null>(null)
-  const [saveError, setSaveError] = useState<string | null>(null)
   const [savingMeta, setSavingMeta] = useState(false)
 
   useEffect(() => {
@@ -67,7 +62,6 @@ export function DatasetDetailModal({
     setConfirmDelete(false)
     setCopiedManifest(false)
     setSaveNotice(null)
-    setSaveError(null)
     setEditName(dataset.name)
     setEditDescription(dataset.description)
     setEditCategory(dataset.category)
@@ -90,7 +84,7 @@ export function DatasetDetailModal({
     let objectUrl: string | null = null
 
     const loadMedia = async () => {
-      const blob = await fetchDatasetBlobPublic(dataset, ownerToken)
+      const blob = await getDatasetBlob(dataset)
       if (!blob || cancelled) return
       objectUrl = URL.createObjectURL(blob)
       setMediaUrl(objectUrl)
@@ -100,11 +94,9 @@ export function DatasetDetailModal({
 
     return () => {
       cancelled = true
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl)
-      }
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [dataset, ownerToken])
+  }, [dataset])
 
   useEffect(() => {
     if (!dataset) return
@@ -125,31 +117,32 @@ export function DatasetDetailModal({
 
   if (!dataset) return null
 
+  const canEditLocal = unlocked && dataset.storage !== 'github'
   const hasTablePreview =
     Boolean(dataset.columns?.length) && Boolean(dataset.previewRows?.length)
 
-  const manifestObject = {
-    id: dataset.id,
-    name: dataset.name,
-    description: dataset.description,
-    category: dataset.category,
-    format: dataset.format,
-    fileName: dataset.fileName,
-    mimeType: dataset.mimeType,
-    sizeBytes: dataset.sizeBytes,
-    rowCount: dataset.rowCount,
-    columnCount: dataset.columnCount,
-    columns: dataset.columns,
-    tags: dataset.tags,
-    version: dataset.version,
-    license: dataset.license,
-    uploadedAt: dataset.uploadedAt,
-    storage: dataset.storage,
-    ...(dataset.repoPath ? { repoPath: dataset.repoPath } : {}),
-    ...(dataset.downloadUrl ? { downloadUrl: dataset.downloadUrl } : {}),
-  }
-
-  const manifestJson = JSON.stringify(manifestObject, null, 2)
+  const manifestJson = JSON.stringify(
+    {
+      id: dataset.id,
+      name: dataset.name,
+      description: dataset.description,
+      category: dataset.category,
+      format: dataset.format,
+      fileName: dataset.fileName,
+      mimeType: dataset.mimeType,
+      sizeBytes: dataset.sizeBytes,
+      rowCount: dataset.rowCount,
+      columnCount: dataset.columnCount,
+      columns: dataset.columns,
+      tags: dataset.tags,
+      version: dataset.version,
+      license: dataset.license,
+      uploadedAt: dataset.uploadedAt,
+      storage: dataset.storage,
+    },
+    null,
+    2,
+  )
 
   const handleCopyManifest = async () => {
     try {
@@ -163,44 +156,32 @@ export function DatasetDetailModal({
 
   const handleSaveMetadata = async (e: FormEvent) => {
     e.preventDefault()
-    if (!isOwner || !ownerToken || editName.trim().length < 2) return
+    if (!canEditLocal || editName.trim().length < 2) return
 
     setSavingMeta(true)
     setSaveNotice(null)
-    setSaveError(null)
 
-    try {
-      const tags = editTags
-        .split(',')
-        .map((t) => t.trim().toLowerCase())
-        .filter(Boolean)
-        .slice(0, 12)
+    const tags = editTags
+      .split(',')
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean)
+      .slice(0, 12)
 
-      const { updated, manifestDatasets } = await updateDatasetMetadataInGitHub(
-        ownerToken,
-        dataset.id,
-        {
-          name: editName.trim(),
-          description: editDescription.trim(),
-          category: editCategory,
-          version: editVersion.trim() || '1.0.0',
-          license: editLicense,
-          tags,
-          isSample: false,
-        },
-      )
+    const updated = await updateLocalDatasetMetadata(dataset.id, {
+      name: editName.trim(),
+      description: editDescription.trim(),
+      category: editCategory,
+      version: editVersion.trim() || '1.0.0',
+      license: editLicense,
+      tags,
+      isSample: false,
+    })
 
-      if (updated) {
-        onUpdated(updated, manifestDatasets)
-        setSaveNotice('Metadata committed to GitHub manifest.')
-        window.setTimeout(() => setSaveNotice(null), 2800)
-      }
-    } catch (err) {
-      setSaveError(
-        err instanceof Error ? err.message : 'Failed to update metadata.',
-      )
-    } finally {
-      setSavingMeta(false)
+    setSavingMeta(false)
+    if (updated) {
+      onUpdated(updated)
+      setSaveNotice('Saved.')
+      window.setTimeout(() => setSaveNotice(null), 2000)
     }
   }
 
@@ -216,7 +197,6 @@ export function DatasetDetailModal({
         className="relative flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden border border-white/15 bg-[#09090B] text-[#F5F4F0]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Bar */}
         <div className="flex shrink-0 items-center justify-between border-b border-white/12 bg-[#09090B] px-6 py-4">
           <div className="flex min-w-0 items-center gap-3 font-mono text-[11px] tracking-[0.14em] text-[#8C8C94] uppercase">
             <span className="border border-white/18 bg-[#111114] px-2 py-0.5 text-[#F5F4F0]">
@@ -227,7 +207,7 @@ export function DatasetDetailModal({
             <span className="hidden sm:inline">v{dataset.version}</span>
             {dataset.isSample && (
               <span className="hidden border border-white/15 px-2 py-0.5 text-[10px] text-[#E6E4DD] md:inline">
-                Sample Demo
+                Sample
               </span>
             )}
           </div>
@@ -242,7 +222,6 @@ export function DatasetDetailModal({
           </button>
         </div>
 
-        {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto p-6 md:p-8">
           <div className="flex flex-col justify-between gap-4 border-b border-white/10 pb-6 md:flex-row md:items-start">
             <div className="min-w-0">
@@ -295,7 +274,6 @@ export function DatasetDetailModal({
             </div>
           </div>
 
-          {/* Modal Tabs */}
           <div
             role="tablist"
             aria-label="Dataset inspector tabs"
@@ -315,7 +293,7 @@ export function DatasetDetailModal({
               <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Data Preview</span>
             </button>
-            {isOwner && (
+            {canEditLocal && (
               <button
                 type="button"
                 role="tab"
@@ -347,7 +325,6 @@ export function DatasetDetailModal({
             </button>
           </div>
 
-          {/* Tab Panel: Data Preview */}
           {tab === 'preview' && (
             <div className="mt-6 space-y-6">
               {dataset.format === 'image' && mediaUrl && (
@@ -370,77 +347,60 @@ export function DatasetDetailModal({
               )}
 
               {hasTablePreview && dataset.columns && dataset.previewRows && (
-                <div>
-                  <div className="mb-3 flex items-center justify-between font-mono text-[11px] text-[#8C8C94]">
-                    <span>
-                      Showing first {dataset.previewRows.length} of{' '}
-                      {dataset.rowCount !== undefined
-                        ? `${dataset.rowCountEstimated ? '~' : ''}${dataset.rowCount.toLocaleString()}`
-                        : dataset.previewRows.length}{' '}
-                      records
-                    </span>
-                    <span>Scroll horizontally to view all fields</span>
-                  </div>
-                  <div className="overflow-x-auto border border-white/12">
-                    <table
-                      data-selectable="true"
-                      className="w-full border-collapse text-left font-mono text-xs"
-                    >
-                      <thead>
-                        <tr className="border-b border-white/12 bg-[#141418]">
-                          <th className="px-3 py-2.5 text-[10px] tracking-[0.12em] text-[#71717A] uppercase">
-                            #
+                <div className="overflow-x-auto border border-white/12">
+                  <table
+                    data-selectable="true"
+                    className="w-full border-collapse text-left font-mono text-xs"
+                  >
+                    <thead>
+                      <tr className="border-b border-white/12 bg-[#141418]">
+                        <th className="px-3 py-2.5 text-[10px] tracking-[0.12em] text-[#71717A] uppercase">
+                          #
+                        </th>
+                        {dataset.columns.map((col) => (
+                          <th
+                            key={col}
+                            className="whitespace-nowrap px-3.5 py-2.5 text-[10px] tracking-[0.12em] text-[#E6E4DD] uppercase"
+                          >
+                            {col}
                           </th>
-                          {dataset.columns.map((col) => (
-                            <th
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/8 bg-[#0B0B0E]">
+                      {dataset.previewRows.map((row, rowIndex) => (
+                        <tr
+                          key={rowIndex}
+                          className="transition-colors hover:bg-white/[0.03]"
+                        >
+                          <td className="px-3 py-2.5 text-[#52525B]">
+                            {rowIndex + 1}
+                          </td>
+                          {dataset.columns?.map((col) => (
+                            <td
                               key={col}
-                              className="whitespace-nowrap px-3.5 py-2.5 text-[10px] tracking-[0.12em] text-[#E6E4DD] uppercase"
+                              className="max-w-[260px] truncate px-3.5 py-2.5 text-[#D4D4D8]"
+                              title={row[col] ?? ''}
                             >
-                              {col}
-                            </th>
+                              {row[col] || (
+                                <span className="text-[#52525B]">—</span>
+                              )}
+                            </td>
                           ))}
                         </tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/8 bg-[#0B0B0E]">
-                        {dataset.previewRows.map((row, rowIndex) => (
-                          <tr
-                            key={rowIndex}
-                            className="transition-colors hover:bg-white/[0.03]"
-                          >
-                            <td className="px-3 py-2.5 text-[#52525B]">
-                              {rowIndex + 1}
-                            </td>
-                            {dataset.columns?.map((col) => (
-                              <td
-                                key={col}
-                                className="max-w-[260px] truncate px-3.5 py-2.5 text-[#D4D4D8]"
-                                title={row[col] ?? ''}
-                              >
-                                {row[col] || (
-                                  <span className="text-[#52525B]">—</span>
-                                )}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
 
               {!hasTablePreview && dataset.previewText && (
-                <div>
-                  <div className="mb-2 font-mono text-[11px] text-[#8C8C94]">
-                    Text / Raw Preview (truncated to 8,000 characters)
-                  </div>
-                  <pre
-                    data-selectable="true"
-                    className="max-h-[380px] overflow-auto border border-white/12 bg-[#0D0D10] p-4 font-mono text-xs leading-relaxed text-[#D4D4D8]"
-                  >
-                    {dataset.previewText}
-                  </pre>
-                </div>
+                <pre
+                  data-selectable="true"
+                  className="max-h-[380px] overflow-auto border border-white/12 bg-[#0D0D10] p-4 font-mono text-xs leading-relaxed text-[#D4D4D8]"
+                >
+                  {dataset.previewText}
+                </pre>
               )}
 
               {!hasTablePreview &&
@@ -449,14 +409,10 @@ export function DatasetDetailModal({
                 dataset.format !== 'audio' && (
                   <div className="border border-white/12 bg-[#111114] p-8 text-center">
                     <p className="font-mono text-xs tracking-[0.14em] text-[#8C8C94] uppercase">
-                      Binary / Container Dataset Published
+                      Binary / Container Dataset Stored
                     </p>
                     <p className="mx-auto mt-2 max-w-md text-sm text-[#A1A1AA]">
-                      Inline previews are unavailable for{' '}
-                      <span className="font-mono text-[#F5F4F0]">
-                        {FORMAT_LABELS[dataset.format]}
-                      </span>{' '}
-                      files. The full original payload ({formatBytes(dataset.sizeBytes)}) is ready to download.
+                      Full payload ({formatBytes(dataset.sizeBytes)}) is ready to download.
                     </p>
                   </div>
                 )}
@@ -476,28 +432,8 @@ export function DatasetDetailModal({
             </div>
           )}
 
-          {/* Tab Panel: Schema & Edit (Owner only) */}
-          {isOwner && tab === 'metadata' && (
+          {canEditLocal && tab === 'metadata' && (
             <form onSubmit={handleSaveMetadata} className="mt-6 space-y-6">
-              {dataset.columns && dataset.columns.length > 0 && (
-                <div className="border border-white/10 bg-[#111114] p-4">
-                  <h4 className="font-mono text-[11px] tracking-[0.16em] text-[#8C8C94] uppercase">
-                    Indexed Columns ({dataset.columns.length})
-                  </h4>
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {dataset.columns.map((col) => (
-                      <span
-                        key={col}
-                        data-selectable="true"
-                        className="border border-white/12 bg-[#09090B] px-2.5 py-1 font-mono text-[11px] text-[#F5F4F0]"
-                      >
-                        {col}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <div className="sm:col-span-2">
                   <label
@@ -609,16 +545,6 @@ export function DatasetDetailModal({
                 </div>
               </div>
 
-              {saveError && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2.5 border border-red-400/35 bg-red-950/35 px-4 py-3 text-xs text-red-200"
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{saveError}</span>
-                </div>
-              )}
-
               <div className="flex flex-wrap items-center gap-4">
                 <button
                   type="submit"
@@ -626,7 +552,7 @@ export function DatasetDetailModal({
                   className="inline-flex cursor-pointer items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-5 py-2.5 text-xs font-medium tracking-[0.08em] text-[#09090B] uppercase transition-colors hover:bg-transparent hover:text-[#F5F4F0] disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{savingMeta ? 'Committing…' : 'Save Changes'}</span>
+                  <span>{savingMeta ? 'Saving…' : 'Save Changes'}</span>
                 </button>
                 {saveNotice && (
                   <span className="font-mono text-xs text-[#E6E4DD]">
@@ -637,12 +563,11 @@ export function DatasetDetailModal({
             </form>
           )}
 
-          {/* Tab Panel: Manifest JSON */}
           {tab === 'manifest' && (
             <div className="mt-6">
               <div className="mb-3 flex items-center justify-between">
                 <span className="font-mono text-[11px] text-[#8C8C94]">
-                  Portable dataset metadata descriptor
+                  Portable metadata JSON
                 </span>
                 <button
                   type="button"
@@ -672,37 +597,22 @@ export function DatasetDetailModal({
           )}
         </div>
 
-        {/* Footer action bar */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-white/12 bg-[#09090B] px-6 py-4">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => onDownload(dataset)}
-              className="inline-flex cursor-pointer items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-4 py-2.5 text-xs font-medium tracking-[0.06em] text-[#09090B] uppercase transition-colors hover:bg-transparent hover:text-[#F5F4F0]"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Download File</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => onDownload(dataset)}
+            className="inline-flex cursor-pointer items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-4 py-2.5 text-xs font-medium tracking-[0.06em] text-[#09090B] uppercase transition-colors hover:bg-transparent hover:text-[#F5F4F0]"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Download File</span>
+          </button>
 
-            {dataset.remoteUrl && (
-              <a
-                href={dataset.remoteUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 border border-white/20 px-4 py-2.5 text-xs font-medium tracking-[0.06em] text-[#F5F4F0] uppercase transition-colors hover:border-[#F5F4F0]"
-              >
-                <span>Open Remote</span>
-                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-              </a>
-            )}
-          </div>
-
-          {isOwner && (
+          {canEditLocal && (
             <div className="flex items-center gap-2">
               {confirmDelete ? (
                 <>
                   <span className="font-mono text-[11px] text-red-300">
-                    Delete from GitHub?
+                    Delete?
                   </span>
                   <button
                     type="button"
@@ -710,7 +620,7 @@ export function DatasetDetailModal({
                       onDelete(dataset)
                       onClose()
                     }}
-                    className="cursor-pointer border border-red-400/60 bg-red-600/20 px-3.5 py-2 font-mono text-[11px] tracking-[0.1em] text-red-200 uppercase transition-colors hover:bg-red-600 hover:text-white"
+                    className="cursor-pointer border border-red-400/60 bg-red-600/20 px-3.5 py-2 font-mono text-[11px] tracking-[0.1em] text-red-200 uppercase hover:bg-red-600 hover:text-white"
                   >
                     Confirm
                   </button>
