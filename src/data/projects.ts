@@ -52,7 +52,8 @@ export const PROJECTS: Project[] = [
     category: 'Software & Systems',
     shortDescription:
       'Enterprise GIS platform for PostGIS-powered borehole household counting, spatial analytics, and reporting.',
-    coverAlt: 'Monochrome geometric lattice representing spatial analytics for OyuGreen GIS',
+    coverImage: './images/oyugreen-gis.jpg',
+    coverAlt: 'Dark monochrome road network map with borehole location markers for OyuGreen GIS',
     artwork: 'lattice',
     statusLabel: 'Live · Published',
     isPlaceholder: false,
