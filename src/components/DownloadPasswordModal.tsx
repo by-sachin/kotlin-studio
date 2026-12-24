@@ -1,16 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { AlertCircle, Download, Eye, EyeOff, Lock, X } from 'lucide-react'
-import type { DatasetRecord } from '../data/database'
 import { verifyDownloadPassword } from '../lib/localDatasetStore'
 
 interface DownloadPasswordModalProps {
-  dataset: DatasetRecord | null
+  fileName: string | null
   onClose: () => void
-  onAuthorized: (dataset: DatasetRecord) => void
+  onAuthorized: () => void
 }
 
 export function DownloadPasswordModal({
-  dataset,
+  fileName,
   onClose,
   onAuthorized,
 }: DownloadPasswordModalProps) {
@@ -20,7 +19,7 @@ export function DownloadPasswordModal({
   const [checking, setChecking] = useState(false)
 
   useEffect(() => {
-    if (!dataset) return
+    if (!fileName) return
     setPassword('')
     setShowPassword(false)
     setError(null)
@@ -37,9 +36,9 @@ export function DownloadPasswordModal({
       document.body.style.overflow = prevOverflow
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [dataset, onClose, checking])
+  }, [fileName, onClose, checking])
 
-  if (!dataset) return null
+  if (!fileName) return null
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -53,10 +52,9 @@ export function DownloadPasswordModal({
         setError('Wrong password. Please try again.')
         return
       }
-      const target = dataset
       setPassword('')
       onClose()
-      onAuthorized(target)
+      onAuthorized()
     } finally {
       setChecking(false)
     }
@@ -101,7 +99,7 @@ export function DownloadPasswordModal({
             Enter password to download
           </h3>
           <p className="mt-1.5 truncate font-mono text-xs text-[#8C8C94]">
-            {dataset.fileName}
+            {fileName}
           </p>
 
           <div className="relative mt-5">

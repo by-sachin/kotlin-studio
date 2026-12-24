@@ -44,6 +44,9 @@ import { Reveal } from './Reveal'
 
 type SortKey = 'newest' | 'name' | 'size' | 'rows'
 type ViewMode = 'table' | 'grid'
+type DownloadTarget =
+  | { kind: 'dataset'; dataset: DatasetRecord }
+  | { kind: 'manifest' }
 
 export function Database() {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -55,7 +58,7 @@ export function Database() {
 
   const [pendingFiles, setPendingFiles] = useState<File[]>([])
   const [selectedDataset, setSelectedDataset] = useState<DatasetRecord | null>(null)
-  const [downloadTarget, setDownloadTarget] = useState<DatasetRecord | null>(null)
+  const [downloadTarget, setDownloadTarget] = useState<DownloadTarget | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
@@ -163,7 +166,11 @@ export function Database() {
   }
 
   const requestDownload = (dataset: DatasetRecord) => {
-    setDownloadTarget(dataset)
+    setDownloadTarget({ kind: 'dataset', dataset })
+  }
+
+  const requestManifestDownload = () => {
+    setDownloadTarget({ kind: 'manifest' })
   }
 
   const executeDownload = async (dataset: DatasetRecord) => {
@@ -182,7 +189,7 @@ export function Database() {
     URL.revokeObjectURL(url)
   }
 
-  const handleExportManifest = () => {
+  const executeManifestDownload = () => {
     const json = exportManifestJson(datasets)
     const blob = new Blob([json], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
@@ -264,7 +271,7 @@ export function Database() {
               <div className="flex shrink-0 flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  onClick={handleExportManifest}
+                  onClick={requestManifestDownload}
                   disabled={datasets.length === 0}
                   className="inline-flex cursor-pointer items-center gap-2 border border-white/18 px-4 py-3 font-mono text-[11px] tracking-[0.1em] text-[#F5F4F0] uppercase transition-colors hover:border-[#F5F4F0] disabled:opacity-40"
                 >
@@ -795,9 +802,22 @@ export function Database() {
       />
 
       <DownloadPasswordModal
-        dataset={downloadTarget}
+        fileName={
+          downloadTarget
+            ? downloadTarget.kind === 'manifest'
+              ? 'kotlin-studio-dataset-manifest.json'
+              : downloadTarget.dataset.fileName
+            : null
+        }
         onClose={() => setDownloadTarget(null)}
-        onAuthorized={(ds) => void executeDownload(ds)}
+        onAuthorized={() => {
+          if (!downloadTarget) return
+          if (downloadTarget.kind === 'manifest') {
+            executeManifestDownload()
+          } else {
+            void executeDownload(downloadTarget.dataset)
+          }
+        }}
       />
     </section>
   )
