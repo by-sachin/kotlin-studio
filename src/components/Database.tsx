@@ -45,6 +45,7 @@ import { Reveal } from './Reveal'
 type SortKey = 'newest' | 'name' | 'size' | 'rows'
 type ViewMode = 'table' | 'grid'
 type DownloadTarget =
+  | { kind: 'view'; dataset: DatasetRecord }
   | { kind: 'dataset'; dataset: DatasetRecord }
   | { kind: 'manifest' }
 
@@ -163,6 +164,10 @@ export function Database() {
     setDatasets((prev) => prev.filter((d) => d.id !== dataset.id))
     setInlineDeleteId(null)
     showToast(`Deleted "${dataset.name}".`)
+  }
+
+  const requestView = (dataset: DatasetRecord) => {
+    setDownloadTarget({ kind: 'view', dataset })
   }
 
   const requestDownload = (dataset: DatasetRecord) => {
@@ -572,7 +577,7 @@ export function Database() {
                         <td className="max-w-[320px] px-4 py-4">
                           <button
                             type="button"
-                            onClick={() => setSelectedDataset(ds)}
+                            onClick={() => requestView(ds)}
                             className="cursor-pointer text-left"
                           >
                             <div className="flex flex-wrap items-center gap-2">
@@ -638,7 +643,7 @@ export function Database() {
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => setSelectedDataset(ds)}
+                                  onClick={() => requestView(ds)}
                                   aria-label={`Inspect ${ds.name}`}
                                   className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/12 text-[#D4D4D8] transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
                                 >
@@ -694,7 +699,7 @@ export function Database() {
                       <h3 className="mt-4 text-lg font-medium tracking-[-0.02em] text-[#F5F4F0]">
                         <button
                           type="button"
-                          onClick={() => setSelectedDataset(ds)}
+                          onClick={() => requestView(ds)}
                           className="cursor-pointer text-left hover:underline hover:underline-offset-4"
                         >
                           {ds.name}
@@ -743,7 +748,7 @@ export function Database() {
                           <>
                             <button
                               type="button"
-                              onClick={() => setSelectedDataset(ds)}
+                              onClick={() => requestView(ds)}
                               className="flex-1 cursor-pointer border border-white/18 py-2 font-mono text-[10px] tracking-[0.12em] text-[#F5F4F0] uppercase transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
                             >
                               Inspect
@@ -809,11 +814,14 @@ export function Database() {
               : downloadTarget.dataset.fileName
             : null
         }
+        mode={downloadTarget?.kind === 'view' ? 'view' : 'download'}
         onClose={() => setDownloadTarget(null)}
         onAuthorized={() => {
           if (!downloadTarget) return
           if (downloadTarget.kind === 'manifest') {
             executeManifestDownload()
+          } else if (downloadTarget.kind === 'view') {
+            setSelectedDataset(downloadTarget.dataset)
           } else {
             void executeDownload(downloadTarget.dataset)
           }

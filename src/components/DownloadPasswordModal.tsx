@@ -4,12 +4,14 @@ import { verifyDownloadPassword } from '../lib/localDatasetStore'
 
 interface DownloadPasswordModalProps {
   fileName: string | null
+  mode?: 'download' | 'view'
   onClose: () => void
   onAuthorized: () => void
 }
 
 export function DownloadPasswordModal({
   fileName,
+  mode = 'download',
   onClose,
   onAuthorized,
 }: DownloadPasswordModalProps) {
@@ -39,6 +41,8 @@ export function DownloadPasswordModal({
   }, [fileName, onClose, checking])
 
   if (!fileName) return null
+
+  const isView = mode === 'view'
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -77,14 +81,14 @@ export function DownloadPasswordModal({
         <div className="flex items-center justify-between border-b border-white/12 px-6 py-4">
           <div className="flex items-center gap-2 font-mono text-[11px] tracking-[0.16em] text-[#8C8C94] uppercase">
             <Lock className="h-3.5 w-3.5 text-[#F5F4F0]" aria-hidden="true" />
-            <span>Protected Download</span>
+            <span>{isView ? 'Protected View' : 'Protected Download'}</span>
           </div>
 
           <button
             type="button"
             disabled={checking}
             onClick={onClose}
-            aria-label="Close download password dialog"
+            aria-label="Close password dialog"
             className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/15 text-[#F5F4F0] transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -96,7 +100,7 @@ export function DownloadPasswordModal({
             id="download-password-title"
             className="text-xl font-normal tracking-[-0.025em] text-[#F5F4F0]"
           >
-            Enter password to download
+            {isView ? 'Enter password to view' : 'Enter password to download'}
           </h3>
           <p className="mt-1.5 truncate font-mono text-xs text-[#8C8C94]">
             {fileName}
@@ -104,7 +108,7 @@ export function DownloadPasswordModal({
 
           <div className="relative mt-5">
             <label htmlFor="download-file-password" className="sr-only">
-              Download password
+              Password
             </label>
             <input
               id="download-file-password"
@@ -158,8 +162,17 @@ export function DownloadPasswordModal({
               disabled={checking || !password}
               className="inline-flex cursor-pointer items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-5 py-2.5 font-mono text-[11px] font-medium tracking-[0.1em] text-[#09090B] uppercase transition-colors hover:bg-transparent hover:text-[#F5F4F0] disabled:opacity-50"
             >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Download</span>
+              {isView ? (
+                <>
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>View</span>
+                </>
+              ) : (
+                <>
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Download</span>
+                </>
+              )}
             </button>
           </div>
         </form>
