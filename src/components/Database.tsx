@@ -14,28 +14,36 @@ import {
   FileJson,
   LayoutGrid,
   List,
+  Lock,
+  LogOut,
   Search,
+  ShieldCheck,
   Trash2,
   Upload,
 } from 'lucide-react'
 import {
   ACCEPTED_DATASET_EXTENSIONS,
   DATASET_CATEGORIES,
-  DATASET_ENDPOINT,
   FORMAT_LABELS,
+  GITHUB_DATASET_CONFIG,
   type DatasetCategory,
   type DatasetRecord,
 } from '../data/database'
 import {
-  deleteDataset,
+  clearOwnerToken,
+  deleteDatasetFromGitHub,
   exportManifestJson,
-  getDatasetBlob,
-  getStorageEstimate,
-  listDatasets,
-} from '../lib/datasetDb'
+  fetchDatasetBlobPublic,
+  fetchOwnerManifest,
+  fetchPublicManifest,
+  readStoredOwnerToken,
+  verifyOwnerToken,
+  type OwnerSession,
+} from '../lib/githubDatasetStore'
 import { formatBytes, sanitizeFileName } from '../lib/datasetParser'
 import { DatasetDetailModal } from './DatasetDetailModal'
 import { DatasetUploadModal } from './DatasetUploadModal'
+import { OwnerAuthModal } from './OwnerAuthModal'
 import { Reveal } from './Reveal'
 
 type SortKey = 'newest' | 'name' | 'size' | 'rows'
@@ -46,16 +54,16 @@ export function Database() {
 
   const [datasets, setDatasets] = useState<DatasetRecord[]>([])
   const [loading, setLoading] = useState(true)
-  const [storageMode, setStorageMode] = useState<'indexeddb' | 'memory'>('indexeddb')
-  const [storageEstimate, setStorageEstimate] = useState<{
-    usage: number
-    quota: number
-  } | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+
+  const [ownerSession, setOwnerSession] = useState<OwnerSession | null>(null)
+  const [authModalOpen, setAuthModalOpen] = useState(false)
 
   const [pendingFiles, setPendingFiles] = useState<File[]>([])
   const [selectedDataset, setSelectedDataset] = useState<DatasetRecord | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<'All' | DatasetCategory>('All')
@@ -63,54 +71,98 @@ export function Database() {
   const [viewMode, setViewMode] = useState<ViewMode>('table')
   const [inlineDeleteId, setInlineDeleteId] = useState<string | null>(null)
 
+  const isOwner = Boolean(ownerSession)
+
   const showToast = useCallback((message: string) => {
     setToast(message)
     window.setTimeout(() => {
       setToast((prev) => (prev === message ? null : prev))
-    }, 3200)
+    }, 3800)
   }, [])
 
-  const refreshEstimate = useCallback(async () => {
-    const estimate = await getStorageEstimate()
-    setStorageEstimate(estimate)
-  }, [])
-
+  // Initial load: try restoring owner session silently, then load manifest
   useEffect(() => {
     let active = true
-    const load = async () => {
-      const result = await listDatasets()
-      if (!active) return
-      setDatasets(result.datasets)
-      setStorageMode(result.mode)
-      setLoading(false)
-      void refreshEstimate()
+
+    const init = async () => {
+      const savedToken = readStoredOwnerToken()
+      let verifiedSession: OwnerSession | null = null
+
+      if (savedToken) {
+        try {
+          verifiedSession = await verifyOwnerToken(savedToken)
+          if (active) setOwnerSession(verifiedSession)
+        } catch {
+          clearOwnerToken()
+        }
+      }
+
+      try {
+        const records = verifiedSession
+          ? await fetchOwnerManifest(verifiedSession.token)
+          : await fetchPublicManifest()
+        if (!active) return
+        setDatasets(records)
+        setLoadError(null)
+      } catch (err) {
+        if (!active) return
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load published datasets.',
+        )
+      } finally {
+        if (active) setLoading(false)
+      }
     }
-    void load()
+
+    void init()
     return () => {
       active = false
     }
-  }, [refreshEstimate])
+  }, [])
+
+  const handleOwnerAuthenticated = async (session: OwnerSession) => {
+    setOwnerSession(session)
+    showToast(`Owner mode unlocked for ${session.login}.`)
+    try {
+      const fresh = await fetchOwnerManifest(session.token)
+      setDatasets(fresh)
+    } catch {
+      // Keep current manifest list if refresh fails momentarily
+    }
+  }
+
+  const handleLockOwnerMode = () => {
+    clearOwnerToken()
+    setOwnerSession(null)
+    setPendingFiles([])
+    setInlineDeleteId(null)
+    showToast('Owner mode locked. Repository is now read-only.')
+  }
 
   const openFilePicker = () => {
+    if (!isOwner) return
     fileInputRef.current?.click()
   }
 
   const queueSelectedFiles = (list: FileList | null) => {
-    if (!list || list.length === 0) return
-    const next = Array.from(list)
-    setPendingFiles(next)
+    if (!isOwner || !list || list.length === 0) return
+    setPendingFiles(Array.from(list))
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
     }
   }
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!isOwner) return
     e.preventDefault()
     e.stopPropagation()
     if (!isDragging) setIsDragging(true)
   }
 
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!isOwner) return
     e.preventDefault()
     e.stopPropagation()
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -119,42 +171,56 @@ export function Database() {
   }
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!isOwner) return
     e.preventDefault()
     e.stopPropagation()
     setIsDragging(false)
     queueSelectedFiles(e.dataTransfer.files)
   }
 
-  const handleUploaded = (added: DatasetRecord[]) => {
-    setDatasets((prev) => [...added, ...prev])
-    void refreshEstimate()
+  const handleUploaded = (
+    manifestDatasets: DatasetRecord[],
+    uploadedCount: number,
+  ) => {
+    setDatasets(manifestDatasets)
     showToast(
-      added.length === 1
-        ? `Uploaded "${added[0].name}" to database.`
-        : `Uploaded ${added.length} datasets to database.`,
+      uploadedCount === 1
+        ? 'Published 1 dataset to GitHub. Public site updates in ~30–60s.'
+        : `Published ${uploadedCount} datasets to GitHub. Public site updates in ~30–60s.`,
     )
   }
 
-  const handleUpdated = (updated: DatasetRecord) => {
-    setDatasets((prev) => prev.map((d) => (d.id === updated.id ? updated : d)))
+  const handleUpdated = (
+    updated: DatasetRecord,
+    manifestDatasets: DatasetRecord[],
+  ) => {
+    setDatasets(manifestDatasets)
     setSelectedDataset(updated)
   }
 
-  const handleDelete = async (id: string) => {
-    const target = datasets.find((d) => d.id === id)
-    await deleteDataset(id)
-    setDatasets((prev) => prev.filter((d) => d.id !== id))
-    setInlineDeleteId(null)
-    void refreshEstimate()
-    if (target) {
-      showToast(`Removed "${target.name}".`)
+  const handleDelete = async (dataset: DatasetRecord) => {
+    if (!ownerSession) return
+    setBusyId(dataset.id)
+    try {
+      const next = await deleteDatasetFromGitHub(ownerSession.token, dataset)
+      setDatasets(next)
+      setInlineDeleteId(null)
+      showToast(`Removed "${dataset.name}" from repository.`)
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to delete dataset.',
+      )
+    } finally {
+      setBusyId(null)
     }
   }
 
   const handleDownload = async (dataset: DatasetRecord) => {
-    const blob = await getDatasetBlob(dataset.id)
+    const blob = await fetchDatasetBlobPublic(dataset, ownerSession?.token)
     if (!blob) {
-      showToast('Original file payload is unavailable in this session.')
+      showToast(
+        'File is still propagating on GitHub Pages. Please try again in a moment.',
+      )
       return
     }
     const url = URL.createObjectURL(blob)
@@ -207,7 +273,9 @@ export function Database() {
           return (b.rowCount ?? -1) - (a.rowCount ?? -1)
         case 'newest':
         default:
-          return new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
+          return (
+            new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
+          )
       }
     })
   }, [datasets, categoryFilter, searchQuery, sortBy])
@@ -239,14 +307,9 @@ export function Database() {
                   Dataset repository.
                 </h2>
                 <p className="mt-4 max-w-xl text-sm leading-relaxed text-[#A1A1AA]">
-                  Upload, inspect, tag, and download structured or unstructured
-                  datasets directly from the studio. Files persist locally via{' '}
-                  <code className="font-mono text-xs text-[#F5F4F0]">
-                    IndexedDB
-                  </code>
-                  {DATASET_ENDPOINT
-                    ? ' and sync with your configured remote endpoint.'
-                    : ' — ready to connect to a remote backend via VITE_DATASET_ENDPOINT.'}
+                  {isOwner
+                    ? `Owner write mode active for ${ownerSession?.login}. Uploads commit directly to ${GITHUB_DATASET_CONFIG.owner}/${GITHUB_DATASET_CONFIG.repo} (${GITHUB_DATASET_CONFIG.branch}).`
+                    : `Curated datasets published by KOTLIN STUDIO. Anyone can browse, preview, and download — uploads and edits are restricted exclusively to repository owner ${GITHUB_DATASET_CONFIG.owner}.`}
                 </p>
               </div>
 
@@ -260,14 +323,37 @@ export function Database() {
                   <FileJson className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Manifest</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={openFilePicker}
-                  className="inline-flex cursor-pointer items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-5 py-3 font-mono text-[11px] font-medium tracking-[0.1em] text-[#09090B] uppercase transition-colors hover:bg-transparent hover:text-[#F5F4F0]"
-                >
-                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Upload Dataset</span>
-                </button>
+
+                {isOwner ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={openFilePicker}
+                      className="inline-flex cursor-pointer items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-5 py-3 font-mono text-[11px] font-medium tracking-[0.1em] text-[#09090B] uppercase transition-colors hover:bg-transparent hover:text-[#F5F4F0]"
+                    >
+                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Upload Dataset</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleLockOwnerMode}
+                      aria-label="Lock owner mode"
+                      className="inline-flex cursor-pointer items-center gap-2 border border-white/18 px-4 py-3 font-mono text-[11px] tracking-[0.1em] text-[#A1A1AA] uppercase transition-colors hover:border-white/45 hover:text-[#F5F4F0]"
+                    >
+                      <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Lock</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setAuthModalOpen(true)}
+                    className="inline-flex cursor-pointer items-center gap-2 border border-white/25 px-4 py-3 font-mono text-[11px] tracking-[0.1em] text-[#F5F4F0] uppercase transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
+                  >
+                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Owner Access</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -278,7 +364,7 @@ export function Database() {
           <div className="grid grid-cols-2 border-t border-l border-white/12 lg:grid-cols-4">
             <div className="border-r border-b border-white/12 bg-[#09090B]/60 p-6">
               <span className="font-mono text-[10px] tracking-[0.18em] text-[#8C8C94] uppercase">
-                Datasets Stored
+                Published Datasets
               </span>
               <p className="mt-2 font-mono text-2xl font-normal tracking-[-0.02em] text-[#F5F4F0]">
                 {datasets.length}
@@ -299,39 +385,39 @@ export function Database() {
               <p className="mt-2 font-mono text-2xl font-normal tracking-[-0.02em] text-[#F5F4F0]">
                 {formatBytes(metrics.totalBytes)}
               </p>
-              {storageEstimate && storageEstimate.quota > 0 && (
-                <span className="mt-1 block font-mono text-[10px] text-[#71717A]">
-                  Quota: {formatBytes(storageEstimate.quota)}
-                </span>
-              )}
-            </div>
-            <div className="border-r border-b border-white/12 bg-[#09090B]/60 p-6">
-              <span className="font-mono text-[10px] tracking-[0.18em] text-[#8C8C94] uppercase">
-                Active Engine
-              </span>
-              <p className="mt-2 flex items-center gap-2 font-mono text-sm text-[#F5F4F0]">
-                <span
-                  aria-hidden="true"
-                  className="h-2 w-2 rounded-full bg-[#F5F4F0]"
-                />
-                <span>
-                  {DATASET_ENDPOINT
-                    ? 'Remote + Local'
-                    : storageMode === 'indexeddb'
-                      ? 'IndexedDB Local'
-                      : 'Memory Session'}
-                </span>
-              </p>
               <span className="mt-1 block font-mono text-[10px] text-[#71717A]">
                 {metrics.distinctFormats}{' '}
                 {metrics.distinctFormats === 1 ? 'format' : 'formats'} active
               </span>
             </div>
+            <div className="border-r border-b border-white/12 bg-[#09090B]/60 p-6">
+              <span className="font-mono text-[10px] tracking-[0.18em] text-[#8C8C94] uppercase">
+                Access Control
+              </span>
+              <p className="mt-2 flex items-center gap-2 font-mono text-sm text-[#F5F4F0]">
+                {isOwner ? (
+                  <>
+                    <ShieldCheck className="h-4 w-4 text-[#F5F4F0]" aria-hidden="true" />
+                    <span>Owner Write</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="h-3.5 w-3.5 text-[#8C8C94]" aria-hidden="true" />
+                    <span>Read-Only Public</span>
+                  </>
+                )}
+              </p>
+              <span className="mt-1 block font-mono text-[10px] text-[#71717A]">
+                {isOwner
+                  ? `Verified: ${ownerSession?.login}`
+                  : `Uploads: ${GITHUB_DATASET_CONFIG.owner} only`}
+              </span>
+            </div>
           </div>
         </Reveal>
 
-        {/* Direct Upload Dropzone */}
-        <Reveal delayMs={70}>
+        {/* Direct Upload Dropzone — ONLY rendered when Owner Mode is verified */}
+        {isOwner && (
           <div
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
@@ -349,7 +435,7 @@ export function Database() {
             className={`group mt-8 flex cursor-pointer flex-col items-center justify-center border border-dashed px-6 py-12 text-center transition-colors duration-200 ${
               isDragging
                 ? 'border-[#F5F4F0] bg-[#F5F4F0]/[0.07]'
-                : 'border-white/22 bg-[#09090B]/55 hover:border-white/50 hover:bg-[#09090B]/80'
+                : 'border-white/25 bg-[#09090B]/60 hover:border-white/55 hover:bg-[#09090B]/85'
             }`}
           >
             <input
@@ -369,13 +455,14 @@ export function Database() {
 
             <p className="mt-5 text-lg font-normal tracking-[-0.02em] text-[#F5F4F0]">
               {isDragging
-                ? 'Release to inspect & upload'
-                : 'Drop datasets here or click to browse'}
+                ? 'Release to inspect & publish'
+                : 'Drop datasets here or click to upload'}
             </p>
             <p className="mt-2 max-w-xl text-xs leading-relaxed text-[#8C8C94]">
-              Supports single or batch uploads. Auto-parses schemas and row
-              previews for tabular &amp; structured formats; stores full binary
-              payloads for media, archives, and ML files.
+              Owner-only direct publish (up to 25 MB per file). Auto-parses
+              schemas and previews for CSV, TSV, JSON, JSONL, SQL, XML, and TXT;
+              stores full payloads for images, audio, Parquet, XLSX, PDF, and
+              archives.
             </p>
 
             <div className="mt-5 flex flex-wrap justify-center gap-1.5">
@@ -391,7 +478,7 @@ export function Database() {
               )}
             </div>
           </div>
-        </Reveal>
+        )}
 
         {/* Toast confirmation */}
         {toast && (
@@ -506,7 +593,11 @@ export function Database() {
         <div className="mt-8">
           {loading ? (
             <div className="border border-white/12 bg-[#09090B] p-12 text-center font-mono text-xs text-[#8C8C94]">
-              Loading dataset registry…
+              Loading published datasets…
+            </div>
+          ) : loadError ? (
+            <div className="border border-red-400/30 bg-[#09090B] p-10 text-center">
+              <p className="font-mono text-xs text-red-200">{loadError}</p>
             </div>
           ) : filteredDatasets.length === 0 ? (
             <div className="border border-white/12 bg-[#09090B] px-6 py-16 text-center">
@@ -516,28 +607,37 @@ export function Database() {
               />
               <h3 className="mt-4 text-lg font-normal text-[#F5F4F0]">
                 {datasets.length === 0
-                  ? 'No datasets in repository yet'
+                  ? 'No datasets published yet'
                   : 'No datasets match the current filter'}
               </h3>
               <p className="mx-auto mt-2 max-w-md text-sm text-[#8C8C94]">
                 {datasets.length === 0
-                  ? 'Upload CSV, JSON, SQL, Parquet, images, audio, or any custom dataset file to start building your studio database.'
+                  ? isOwner
+                    ? 'Drop or upload your first dataset above to publish it live for everyone.'
+                    : 'Published datasets will appear here once uploaded by the studio owner.'
                   : 'Try clearing your search query or switching to the All category.'}
               </p>
-              <button
-                type="button"
-                onClick={
-                  datasets.length === 0
-                    ? openFilePicker
-                    : () => {
-                        setSearchQuery('')
-                        setCategoryFilter('All')
-                      }
-                }
-                className="mt-6 inline-flex cursor-pointer items-center gap-2 border border-white/25 px-5 py-2.5 font-mono text-[11px] tracking-[0.1em] text-[#F5F4F0] uppercase transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
-              >
-                {datasets.length === 0 ? 'Upload First Dataset' : 'Reset Filters'}
-              </button>
+              {datasets.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('')
+                    setCategoryFilter('All')
+                  }}
+                  className="mt-6 inline-flex cursor-pointer items-center gap-2 border border-white/25 px-5 py-2.5 font-mono text-[11px] tracking-[0.1em] text-[#F5F4F0] uppercase transition-colors hover:border-[#F5F4F0] hover:bg-[#F5F4F0] hover:text-[#09090B]"
+                >
+                  Reset Filters
+                </button>
+              )}
+              {datasets.length === 0 && isOwner && (
+                <button
+                  type="button"
+                  onClick={openFilePicker}
+                  className="mt-6 inline-flex cursor-pointer items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-5 py-2.5 font-mono text-[11px] tracking-[0.1em] text-[#09090B] uppercase transition-colors hover:bg-transparent hover:text-[#F5F4F0]"
+                >
+                  Upload First Dataset
+                </button>
+              )}
             </div>
           ) : viewMode === 'table' ? (
             <div className="overflow-x-auto border border-white/12 bg-[#09090B]">
@@ -549,7 +649,7 @@ export function Database() {
                     <th className="px-4 py-3.5">Category</th>
                     <th className="px-4 py-3.5">Rows / Fields</th>
                     <th className="px-4 py-3.5">Size</th>
-                    <th className="px-4 py-3.5">Storage</th>
+                    <th className="px-4 py-3.5">License</th>
                     <th className="px-4 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -605,26 +705,24 @@ export function Database() {
                       <td className="whitespace-nowrap px-4 py-4 font-mono text-xs text-[#D4D4D8]">
                         {formatBytes(ds.sizeBytes)}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-4 font-mono text-[11px] text-[#8C8C94]">
-                        {ds.storage === 'remote'
-                          ? 'Remote'
-                          : ds.storage === 'indexeddb'
-                            ? 'Local DB'
-                            : 'Session'}
+                      <td className="whitespace-nowrap px-4 py-4 text-xs text-[#8C8C94]">
+                        {ds.license}
                       </td>
                       <td className="whitespace-nowrap px-4 py-4 text-right">
                         <div className="inline-flex items-center gap-1.5">
-                          {inlineDeleteId === ds.id ? (
+                          {isOwner && inlineDeleteId === ds.id ? (
                             <>
                               <button
                                 type="button"
-                                onClick={() => void handleDelete(ds.id)}
-                                className="cursor-pointer border border-red-400/60 bg-red-600/20 px-2.5 py-1.5 font-mono text-[10px] text-red-200 uppercase hover:bg-red-600 hover:text-white"
+                                disabled={busyId === ds.id}
+                                onClick={() => void handleDelete(ds)}
+                                className="cursor-pointer border border-red-400/60 bg-red-600/20 px-2.5 py-1.5 font-mono text-[10px] text-red-200 uppercase hover:bg-red-600 hover:text-white disabled:opacity-50"
                               >
-                                Confirm
+                                {busyId === ds.id ? 'Removing…' : 'Confirm'}
                               </button>
                               <button
                                 type="button"
+                                disabled={busyId === ds.id}
                                 onClick={() => setInlineDeleteId(null)}
                                 className="cursor-pointer border border-white/15 px-2 py-1.5 font-mono text-[10px] text-[#A1A1AA] uppercase hover:text-[#F5F4F0]"
                               >
@@ -649,14 +747,16 @@ export function Database() {
                               >
                                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setInlineDeleteId(ds.id)}
-                                aria-label={`Delete ${ds.name}`}
-                                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/12 text-[#8C8C94] transition-colors hover:border-red-400/60 hover:text-red-300"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
+                              {isOwner && (
+                                <button
+                                  type="button"
+                                  onClick={() => setInlineDeleteId(ds.id)}
+                                  aria-label={`Delete ${ds.name}`}
+                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/12 text-[#8C8C94] transition-colors hover:border-red-400/60 hover:text-red-300"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              )}
                             </>
                           )}
                         </div>
@@ -679,7 +779,7 @@ export function Database() {
                         {FORMAT_LABELS[ds.format]}
                       </span>
                       <span className="font-mono text-[10px] tracking-[0.12em] text-[#71717A] uppercase">
-                        {ds.isSample ? 'Sample' : ds.storage === 'remote' ? 'Remote' : 'Local DB'}
+                        {ds.isSample ? 'Sample' : `v${ds.version}`}
                       </span>
                     </div>
 
@@ -714,17 +814,19 @@ export function Database() {
                     </div>
 
                     <div className="mt-4 flex items-center gap-2">
-                      {inlineDeleteId === ds.id ? (
+                      {isOwner && inlineDeleteId === ds.id ? (
                         <>
                           <button
                             type="button"
-                            onClick={() => void handleDelete(ds.id)}
-                            className="flex-1 cursor-pointer border border-red-400/60 bg-red-600/20 py-2 font-mono text-[10px] tracking-[0.1em] text-red-200 uppercase hover:bg-red-600 hover:text-white"
+                            disabled={busyId === ds.id}
+                            onClick={() => void handleDelete(ds)}
+                            className="flex-1 cursor-pointer border border-red-400/60 bg-red-600/20 py-2 font-mono text-[10px] tracking-[0.1em] text-red-200 uppercase hover:bg-red-600 hover:text-white disabled:opacity-50"
                           >
-                            Confirm Delete
+                            {busyId === ds.id ? 'Removing…' : 'Confirm Delete'}
                           </button>
                           <button
                             type="button"
+                            disabled={busyId === ds.id}
                             onClick={() => setInlineDeleteId(null)}
                             className="cursor-pointer border border-white/15 px-3 py-2 font-mono text-[10px] text-[#A1A1AA] uppercase hover:text-[#F5F4F0]"
                           >
@@ -748,14 +850,16 @@ export function Database() {
                           >
                             <Download className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setInlineDeleteId(ds.id)}
-                            aria-label={`Delete ${ds.name}`}
-                            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/15 text-[#8C8C94] transition-colors hover:border-red-400/60 hover:text-red-300"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          {isOwner && (
+                            <button
+                              type="button"
+                              onClick={() => setInlineDeleteId(ds.id)}
+                              aria-label={`Delete ${ds.name}`}
+                              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-white/15 text-[#8C8C94] transition-colors hover:border-red-400/60 hover:text-red-300"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
                         </>
                       )}
                     </div>
@@ -767,18 +871,31 @@ export function Database() {
         </div>
       </div>
 
-      {/* Upload & Metadata Modals */}
-      <DatasetUploadModal
-        files={pendingFiles}
-        onClose={() => setPendingFiles([])}
-        onUploaded={handleUploaded}
+      {/* Owner Auth Modal */}
+      <OwnerAuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={(session) => void handleOwnerAuthenticated(session)}
       />
 
+      {/* Upload Modal (Owner-only) */}
+      {isOwner && ownerSession && (
+        <DatasetUploadModal
+          files={pendingFiles}
+          ownerToken={ownerSession.token}
+          onClose={() => setPendingFiles([])}
+          onUploaded={handleUploaded}
+        />
+      )}
+
+      {/* Detail Inspector Modal */}
       <DatasetDetailModal
         dataset={selectedDataset}
+        isOwner={isOwner}
+        ownerToken={ownerSession?.token}
         onClose={() => setSelectedDataset(null)}
         onDownload={(ds) => void handleDownload(ds)}
-        onDelete={(id) => void handleDelete(id)}
+        onDelete={(ds) => void handleDelete(ds)}
         onUpdated={handleUpdated}
       />
     </section>

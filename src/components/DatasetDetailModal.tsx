@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import {
+  AlertCircle,
   Check,
   Code2,
   Copy,
@@ -18,21 +19,28 @@ import {
   type DatasetCategory,
   type DatasetRecord,
 } from '../data/database'
-import { getDatasetBlob, updateDatasetMetadata } from '../lib/datasetDb'
+import {
+  fetchDatasetBlobPublic,
+  updateDatasetMetadataInGitHub,
+} from '../lib/githubDatasetStore'
 import { formatBytes } from '../lib/datasetParser'
 
 type ModalTab = 'preview' | 'metadata' | 'manifest'
 
 interface DatasetDetailModalProps {
   dataset: DatasetRecord | null
+  isOwner: boolean
+  ownerToken?: string
   onClose: () => void
   onDownload: (dataset: DatasetRecord) => void
-  onDelete: (id: string) => void
-  onUpdated: (dataset: DatasetRecord) => void
+  onDelete: (dataset: DatasetRecord) => void
+  onUpdated: (dataset: DatasetRecord, manifestDatasets: DatasetRecord[]) => void
 }
 
 export function DatasetDetailModal({
   dataset,
+  isOwner,
+  ownerToken,
   onClose,
   onDownload,
   onDelete,
@@ -50,6 +58,7 @@ export function DatasetDetailModal({
   const [editLicense, setEditLicense] = useState('')
   const [editTags, setEditTags] = useState('')
   const [saveNotice, setSaveNotice] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [savingMeta, setSavingMeta] = useState(false)
 
   useEffect(() => {
@@ -58,6 +67,7 @@ export function DatasetDetailModal({
     setConfirmDelete(false)
     setCopiedManifest(false)
     setSaveNotice(null)
+    setSaveError(null)
     setEditName(dataset.name)
     setEditDescription(dataset.description)
     setEditCategory(dataset.category)
@@ -80,7 +90,7 @@ export function DatasetDetailModal({
     let objectUrl: string | null = null
 
     const loadMedia = async () => {
-      const blob = await getDatasetBlob(dataset.id)
+      const blob = await fetchDatasetBlobPublic(dataset, ownerToken)
       if (!blob || cancelled) return
       objectUrl = URL.createObjectURL(blob)
       setMediaUrl(objectUrl)
@@ -94,7 +104,7 @@ export function DatasetDetailModal({
         URL.revokeObjectURL(objectUrl)
       }
     }
-  }, [dataset])
+  }, [dataset, ownerToken])
 
   useEffect(() => {
     if (!dataset) return
@@ -135,7 +145,8 @@ export function DatasetDetailModal({
     license: dataset.license,
     uploadedAt: dataset.uploadedAt,
     storage: dataset.storage,
-    ...(dataset.remoteUrl ? { remoteUrl: dataset.remoteUrl } : {}),
+    ...(dataset.repoPath ? { repoPath: dataset.repoPath } : {}),
+    ...(dataset.downloadUrl ? { downloadUrl: dataset.downloadUrl } : {}),
   }
 
   const manifestJson = JSON.stringify(manifestObject, null, 2)
@@ -152,32 +163,44 @@ export function DatasetDetailModal({
 
   const handleSaveMetadata = async (e: FormEvent) => {
     e.preventDefault()
-    if (editName.trim().length < 2) return
+    if (!isOwner || !ownerToken || editName.trim().length < 2) return
 
     setSavingMeta(true)
     setSaveNotice(null)
+    setSaveError(null)
 
-    const tags = editTags
-      .split(',')
-      .map((t) => t.trim().toLowerCase())
-      .filter(Boolean)
-      .slice(0, 12)
+    try {
+      const tags = editTags
+        .split(',')
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean)
+        .slice(0, 12)
 
-    const updated = await updateDatasetMetadata(dataset.id, {
-      name: editName.trim(),
-      description: editDescription.trim(),
-      category: editCategory,
-      version: editVersion.trim() || '1.0.0',
-      license: editLicense,
-      tags,
-      isSample: false,
-    })
+      const { updated, manifestDatasets } = await updateDatasetMetadataInGitHub(
+        ownerToken,
+        dataset.id,
+        {
+          name: editName.trim(),
+          description: editDescription.trim(),
+          category: editCategory,
+          version: editVersion.trim() || '1.0.0',
+          license: editLicense,
+          tags,
+          isSample: false,
+        },
+      )
 
-    setSavingMeta(false)
-    if (updated) {
-      onUpdated(updated)
-      setSaveNotice('Metadata updated in database.')
-      window.setTimeout(() => setSaveNotice(null), 2500)
+      if (updated) {
+        onUpdated(updated, manifestDatasets)
+        setSaveNotice('Metadata committed to GitHub manifest.')
+        window.setTimeout(() => setSaveNotice(null), 2800)
+      }
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Failed to update metadata.',
+      )
+    } finally {
+      setSavingMeta(false)
     }
   }
 
@@ -292,20 +315,22 @@ export function DatasetDetailModal({
               <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Data Preview</span>
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'metadata'}
-              onClick={() => setTab('metadata')}
-              className={`inline-flex cursor-pointer items-center gap-1.5 px-3.5 py-2 font-mono text-[11px] tracking-[0.12em] uppercase transition-colors ${
-                tab === 'metadata'
-                  ? 'bg-[#F5F4F0] text-[#09090B]'
-                  : 'border border-white/12 text-[#A1A1AA] hover:text-[#F5F4F0]'
-              }`}
-            >
-              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Schema &amp; Edit</span>
-            </button>
+            {isOwner && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'metadata'}
+                onClick={() => setTab('metadata')}
+                className={`inline-flex cursor-pointer items-center gap-1.5 px-3.5 py-2 font-mono text-[11px] tracking-[0.12em] uppercase transition-colors ${
+                  tab === 'metadata'
+                    ? 'bg-[#F5F4F0] text-[#09090B]'
+                    : 'border border-white/12 text-[#A1A1AA] hover:text-[#F5F4F0]'
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Schema &amp; Edit</span>
+              </button>
+            )}
             <button
               type="button"
               role="tab"
@@ -424,14 +449,14 @@ export function DatasetDetailModal({
                 dataset.format !== 'audio' && (
                   <div className="border border-white/12 bg-[#111114] p-8 text-center">
                     <p className="font-mono text-xs tracking-[0.14em] text-[#8C8C94] uppercase">
-                      Binary / Container Dataset Stored
+                      Binary / Container Dataset Published
                     </p>
                     <p className="mx-auto mt-2 max-w-md text-sm text-[#A1A1AA]">
                       Inline previews are unavailable for{' '}
                       <span className="font-mono text-[#F5F4F0]">
                         {FORMAT_LABELS[dataset.format]}
                       </span>{' '}
-                      files. The full original payload ({formatBytes(dataset.sizeBytes)}) is preserved and ready to download.
+                      files. The full original payload ({formatBytes(dataset.sizeBytes)}) is ready to download.
                     </p>
                   </div>
                 )}
@@ -451,8 +476,8 @@ export function DatasetDetailModal({
             </div>
           )}
 
-          {/* Tab Panel: Schema & Edit */}
-          {tab === 'metadata' && (
+          {/* Tab Panel: Schema & Edit (Owner only) */}
+          {isOwner && tab === 'metadata' && (
             <form onSubmit={handleSaveMetadata} className="mt-6 space-y-6">
               {dataset.columns && dataset.columns.length > 0 && (
                 <div className="border border-white/10 bg-[#111114] p-4">
@@ -584,6 +609,16 @@ export function DatasetDetailModal({
                 </div>
               </div>
 
+              {saveError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 border border-red-400/35 bg-red-950/35 px-4 py-3 text-xs text-red-200"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{saveError}</span>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-4">
                 <button
                   type="submit"
@@ -591,7 +626,7 @@ export function DatasetDetailModal({
                   className="inline-flex cursor-pointer items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-5 py-2.5 text-xs font-medium tracking-[0.08em] text-[#09090B] uppercase transition-colors hover:bg-transparent hover:text-[#F5F4F0] disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{savingMeta ? 'Saving…' : 'Save Changes'}</span>
+                  <span>{savingMeta ? 'Committing…' : 'Save Changes'}</span>
                 </button>
                 {saveNotice && (
                   <span className="font-mono text-xs text-[#E6E4DD]">
@@ -662,41 +697,43 @@ export function DatasetDetailModal({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {confirmDelete ? (
-              <>
-                <span className="font-mono text-[11px] text-red-300">
-                  Delete permanently?
-                </span>
+          {isOwner && (
+            <div className="flex items-center gap-2">
+              {confirmDelete ? (
+                <>
+                  <span className="font-mono text-[11px] text-red-300">
+                    Delete from GitHub?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDelete(dataset)
+                      onClose()
+                    }}
+                    className="cursor-pointer border border-red-400/60 bg-red-600/20 px-3.5 py-2 font-mono text-[11px] tracking-[0.1em] text-red-200 uppercase transition-colors hover:bg-red-600 hover:text-white"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="cursor-pointer border border-white/15 px-3 py-2 font-mono text-[11px] tracking-[0.1em] text-[#A1A1AA] uppercase hover:text-[#F5F4F0]"
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => {
-                    onDelete(dataset.id)
-                    onClose()
-                  }}
-                  className="cursor-pointer border border-red-400/60 bg-red-600/20 px-3.5 py-2 font-mono text-[11px] tracking-[0.1em] text-red-200 uppercase transition-colors hover:bg-red-600 hover:text-white"
+                  onClick={() => setConfirmDelete(true)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 border border-white/15 px-4 py-2.5 font-mono text-[11px] tracking-[0.1em] text-[#A1A1AA] uppercase transition-colors hover:border-red-400/60 hover:text-red-300"
                 >
-                  Confirm
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Delete</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(false)}
-                  className="cursor-pointer border border-white/15 px-3 py-2 font-mono text-[11px] tracking-[0.1em] text-[#A1A1AA] uppercase hover:text-[#F5F4F0]"
-                >
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(true)}
-                className="inline-flex cursor-pointer items-center gap-1.5 border border-white/15 px-4 py-2.5 font-mono text-[11px] tracking-[0.1em] text-[#A1A1AA] uppercase transition-colors hover:border-red-400/60 hover:text-red-300"
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Delete</span>
-              </button>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

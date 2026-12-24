@@ -3,25 +3,23 @@ import {
   AlertCircle,
   CheckCircle2,
   CloudUpload,
-  Database,
   FileSpreadsheet,
-  HardDrive,
+  GitBranch,
   Loader2,
   X,
 } from 'lucide-react'
 import {
   DATASET_CATEGORIES,
-  DATASET_ENDPOINT,
   DATASET_LICENSE_OPTIONS,
   FORMAT_LABELS,
+  GITHUB_DATASET_CONFIG,
   type DatasetCategory,
   type DatasetRecord,
 } from '../data/database'
 import {
   createDatasetId,
-  saveDataset,
-  uploadDatasetToRemote,
-} from '../lib/datasetDb'
+  uploadDatasetToGitHub,
+} from '../lib/githubDatasetStore'
 import {
   formatBytes,
   inspectDatasetFile,
@@ -32,16 +30,19 @@ interface QueuedFile {
   id: string
   file: File
   inspection: ParsedDatasetInspection
+  tooLarge: boolean
 }
 
 interface DatasetUploadModalProps {
   files: File[]
+  ownerToken: string
   onClose: () => void
-  onUploaded: (records: DatasetRecord[]) => void
+  onUploaded: (manifestDatasets: DatasetRecord[], uploadedCount: number) => void
 }
 
 export function DatasetUploadModal({
   files,
+  ownerToken,
   onClose,
   onUploaded,
 }: DatasetUploadModalProps) {
@@ -50,7 +51,6 @@ export function DatasetUploadModal({
   const [submitting, setSubmitting] = useState(false)
   const [progressText, setProgressText] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [syncRemote, setSyncRemote] = useState(Boolean(DATASET_ENDPOINT))
 
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -83,6 +83,7 @@ export function DatasetUploadModal({
             id: `${file.name}-${file.size}-${file.lastModified}-${Math.random().toString(36).slice(2, 6)}`,
             file,
             inspection,
+            tooLarge: file.size > GITHUB_DATASET_CONFIG.maxUploadBytes,
           })
         }
         if (cancelled) return
@@ -95,7 +96,7 @@ export function DatasetUploadModal({
         }
       } catch {
         if (!cancelled) {
-          setError('Could not inspect one or more selected files. You can still try closing and re-selecting.')
+          setError('Could not inspect one or more selected files. Please try again.')
         }
       } finally {
         if (!cancelled) setInspecting(false)
@@ -143,11 +144,19 @@ export function DatasetUploadModal({
   }
 
   const totalSizeBytes = queue.reduce((sum, item) => sum + item.file.size, 0)
+  const hasOversizedFile = queue.some((item) => item.tooLarge)
   const singleItem = queue.length === 1 ? queue[0] : null
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     if (queue.length === 0 || inspecting || submitting) return
+
+    if (hasOversizedFile) {
+      setError(
+        'Remove files larger than 25 MB before uploading directly via GitHub Pages storage.',
+      )
+      return
+    }
 
     if (!isBatch && singleItem && name.trim().length < 2) {
       setError('Please enter a dataset name (at least 2 characters).')
@@ -163,15 +172,16 @@ export function DatasetUploadModal({
       .filter(Boolean)
       .slice(0, 12)
 
-    const saved: DatasetRecord[] = []
+    let latestManifest: DatasetRecord[] = []
+    let uploadedCount = 0
 
     try {
       for (let i = 0; i < queue.length; i++) {
         const { file, inspection } = queue[i]
         setProgressText(
           queue.length > 1
-            ? `Saving ${i + 1} of ${queue.length}: ${file.name}`
-            : `Saving ${file.name}…`,
+            ? `Publishing ${i + 1} of ${queue.length}: ${file.name}…`
+            : `Publishing ${file.name} to GitHub…`,
         )
 
         const baseTags = Array.from(
@@ -182,12 +192,12 @@ export function DatasetUploadModal({
           ),
         ).slice(0, 12)
 
-        const record: DatasetRecord = {
+        const draft: DatasetRecord = {
           id: createDatasetId(),
           name: queue.length === 1 ? name.trim() : inspection.suggestedName,
           description:
             description.trim() ||
-            `Uploaded ${FORMAT_LABELS[inspection.format]} dataset (${file.name}).`,
+            `Published ${FORMAT_LABELS[inspection.format]} dataset (${file.name}).`,
           category: queue.length === 1 ? category : inspection.category,
           format: inspection.format,
           fileName: file.name,
@@ -203,31 +213,26 @@ export function DatasetUploadModal({
           version: version.trim() || '1.0.0',
           license,
           uploadedAt: new Date().toISOString(),
-          storage: 'indexeddb',
+          storage: 'github',
           isSample: false,
         }
 
-        if (syncRemote && DATASET_ENDPOINT) {
-          setProgressText(`Uploading ${file.name} to remote endpoint…`)
-          const remote = await uploadDatasetToRemote(record, file)
-          record.storage = 'remote'
-          record.remoteUrl = remote.remoteUrl
-        }
-
-        const stored = await saveDataset(record, file)
-        saved.push(stored)
+        const result = await uploadDatasetToGitHub(ownerToken, draft, file)
+        latestManifest = result.manifestDatasets
+        uploadedCount++
       }
 
-      onUploaded(saved)
+      onUploaded(latestManifest, uploadedCount)
       onClose()
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to upload dataset.'
       setError(
-        DATASET_ENDPOINT && syncRemote
-          ? `${message} You can uncheck remote sync to store locally in your browser database.`
-          : message,
+        err instanceof Error
+          ? err.message
+          : 'Failed to publish dataset to GitHub.',
       )
+      if (uploadedCount > 0 && latestManifest.length > 0) {
+        onUploaded(latestManifest, uploadedCount)
+      }
     } finally {
       setSubmitting(false)
       setProgressText('')
@@ -252,7 +257,7 @@ export function DatasetUploadModal({
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-white/12 bg-[#09090B]/95 px-6 py-4 backdrop-blur-md">
           <div className="flex items-center gap-2.5 font-mono text-[11px] tracking-[0.16em] text-[#8C8C94] uppercase">
             <CloudUpload className="h-3.5 w-3.5 text-[#F5F4F0]" aria-hidden="true" />
-            <span>Direct Upload Module</span>
+            <span>Owner Upload</span>
             <span>/</span>
             <span className="text-[#F5F4F0]">
               {queue.length || files.length}{' '}
@@ -276,14 +281,17 @@ export function DatasetUploadModal({
             id="dataset-upload-title"
             className="text-2xl font-normal tracking-[-0.03em] text-[#F5F4F0] sm:text-3xl"
           >
-            {queue.length > 1 ? 'Batch register datasets' : 'Register dataset'}
+            {queue.length > 1 ? 'Publish batch datasets' : 'Publish dataset'}
           </h3>
           <p className="mt-2 text-sm text-[#8C8C94]">
-            Schema, format, and record counts are automatically detected before
-            saving directly into your repository.
+            Commits the dataset file and updates{' '}
+            <code className="font-mono text-xs text-[#D4D4D8]">
+              {GITHUB_DATASET_CONFIG.manifestPath}
+            </code>{' '}
+            on <code className="font-mono text-xs text-[#D4D4D8]">{GITHUB_DATASET_CONFIG.branch}</code>{' '}
+            so everyone can browse and download it in read-only mode.
           </p>
 
-          {/* Inspection state */}
           {inspecting ? (
             <div className="mt-8 flex items-center gap-3 border border-white/12 bg-[#111114] px-5 py-6 text-sm text-[#D4D4D8]">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -297,7 +305,7 @@ export function DatasetUploadModal({
                   <span>Selected Files ({queue.length})</span>
                   <span>Total: {formatBytes(totalSizeBytes)}</span>
                 </div>
-                <ul className="divide-y divide-white/8 max-h-48 overflow-y-auto">
+                <ul className="max-h-48 divide-y divide-white/8 overflow-y-auto">
                   {queue.map((item) => (
                     <li
                       key={item.id}
@@ -318,6 +326,11 @@ export function DatasetUploadModal({
                           <span className="border border-white/15 px-1.5 py-0.5 font-mono text-[10px] tracking-[0.08em] text-[#D4D4D8] uppercase">
                             {FORMAT_LABELS[item.inspection.format]}
                           </span>
+                          {item.tooLarge && (
+                            <span className="border border-red-400/50 bg-red-950/50 px-1.5 py-0.5 font-mono text-[10px] text-red-200 uppercase">
+                              &gt; 25 MB limit
+                            </span>
+                          )}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[#8C8C94]">
                           <span>{formatBytes(item.file.size)}</span>
@@ -507,57 +520,25 @@ export function DatasetUploadModal({
                 </div>
               </div>
 
-              {/* Storage target indicator */}
-              <div className="mt-6 border border-white/10 bg-[#111114] p-4">
-                {DATASET_ENDPOINT ? (
-                  <label className="flex cursor-pointer items-start gap-3">
-                    <input
-                      type="checkbox"
-                      checked={syncRemote}
-                      onChange={(e) => setSyncRemote(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 accent-[#F5F4F0]"
-                    />
-                    <div className="text-xs leading-relaxed">
-                      <span className="flex items-center gap-1.5 font-mono tracking-[0.1em] text-[#F5F4F0] uppercase">
-                        <Database className="h-3.5 w-3.5" aria-hidden="true" />
-                        Sync to configured remote endpoint
-                      </span>
-                      <p className="mt-1 text-[#8C8C94]">
-                        Uploads via multipart POST to{' '}
-                        <code
-                          data-selectable="true"
-                          className="font-mono text-[#D4D4D8]"
-                        >
-                          {DATASET_ENDPOINT}
-                        </code>{' '}
-                        and keeps a local IndexedDB cache.
-                      </p>
-                    </div>
-                  </label>
-                ) : (
-                  <div className="flex items-start gap-3 text-xs leading-relaxed text-[#A1A1AA]">
-                    <HardDrive
-                      className="mt-0.5 h-4 w-4 shrink-0 text-[#F5F4F0]"
-                      aria-hidden="true"
-                    />
-                    <div>
-                      <span className="font-mono text-[11px] tracking-[0.1em] text-[#F5F4F0] uppercase">
-                        Local Browser Database (IndexedDB)
-                      </span>
-                      <p className="mt-1 text-[#8C8C94]">
-                        Datasets persist directly in this browser across reloads.
-                        To push uploads to a cloud backend or API, configure{' '}
-                        <code
-                          data-selectable="true"
-                          className="font-mono text-[#D4D4D8]"
-                        >
-                          VITE_DATASET_ENDPOINT
-                        </code>{' '}
-                        in <code className="font-mono text-[#D4D4D8]">.env</code>.
-                      </p>
-                    </div>
-                  </div>
-                )}
+              {/* Destination info */}
+              <div className="mt-6 flex items-start gap-3 border border-white/10 bg-[#111114] p-4 text-xs leading-relaxed text-[#A1A1AA]">
+                <GitBranch
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[#F5F4F0]"
+                  aria-hidden="true"
+                />
+                <div>
+                  <span className="font-mono text-[11px] tracking-[0.1em] text-[#F5F4F0] uppercase">
+                    GitHub Repository Storage ({GITHUB_DATASET_CONFIG.owner}/{GITHUB_DATASET_CONFIG.repo})
+                  </span>
+                  <p className="mt-1 text-[#8C8C94]">
+                    Files are saved directly to{' '}
+                    <code className="font-mono text-[#D4D4D8]">
+                      {GITHUB_DATASET_CONFIG.branch}/{GITHUB_DATASET_CONFIG.filesDir}/
+                    </code>{' '}
+                    (max 25 MB per file via browser upload). Visitors can view and
+                    download them immediately once GitHub Pages refreshes (~30–60s).
+                  </p>
+                </div>
               </div>
 
               {error && (
@@ -583,21 +564,21 @@ export function DatasetUploadModal({
 
                 <button
                   type="submit"
-                  disabled={submitting || queue.length === 0}
+                  disabled={submitting || queue.length === 0 || hasOversizedFile}
                   className="inline-flex cursor-pointer items-center gap-2 border border-[#F5F4F0] bg-[#F5F4F0] px-6 py-3 text-xs font-medium tracking-[0.08em] text-[#09090B] uppercase transition-colors hover:bg-transparent hover:text-[#F5F4F0] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {submitting ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      <span>{progressText || 'Saving…'}</span>
+                      <span>{progressText || 'Publishing…'}</span>
                     </>
                   ) : (
                     <>
                       <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>
                         {queue.length > 1
-                          ? `Upload ${queue.length} Datasets`
-                          : 'Save to Database'}
+                          ? `Publish ${queue.length} Datasets`
+                          : 'Publish to Database'}
                       </span>
                     </>
                   )}
